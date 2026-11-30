@@ -90,7 +90,7 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
   </header>
 
   <div class="stage" id="stage">
-    <canvas id="slope" aria-label="Ski slope with skier and tracks, and the skier from above"></canvas>
+    <canvas id="slope" aria-label="Ski slope with skier, tracks and the ideal line ahead"></canvas>
   </div>
 
   <section class="controls">
@@ -111,6 +111,8 @@ const ROT_RATE = 150;            // deg/s: how fast the skis rotate toward where
 const G = 9.81, MU = 0.05, DRAG = 0.006;
 const SKID = 2.5;                // m/s² of braking with the skis fully across the hill, scaled by sin²
 const FALL_X = 2.0;              // fall once speed passes this multiple of the target
+const SKIER_SCALE = 3.4;         // the skier is drawn this many times life size, so the legs and torso read
+const TRACK_OFF = 0.17*SKIER_SCALE;   // m from the middle to each track, lined up with the drawn skis
 const TRAILS = {
   // target and band in km/h; pitch is [distance down the fall line (m), slope (deg)].
   // uphillSkid: speed lost per radian the skis turn while pointing up the hill (kept: e^-(uphillSkid x angle)),
@@ -190,7 +192,7 @@ function newRun(){
   input.h = 0;
   s = { T, x:0, y:0, v:T.target/3.6, h:0, pitch:T.pitch[0][1], zone:1, hold:0,
         tRun:0, tIn:0, tSlow:0, tFast:0, sumV:0, sumV2:0, stops:0, stopped:false, warned:{},
-        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0 };
+        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0, idealSide:1, idealPrevH:0, ideal:null };
   s.hold = holdAngle(s.v, s.pitch);
   const vMax = T.target*FALL_X;
   gauge.style.setProperty('--lo', (T.target-T.band)/vMax*100+'%');
@@ -343,6 +345,70 @@ function stepBody(dt){
 }
 const pelvisDir = () => s.torso + PELVIS_SHARE*(s.h - s.torso);
 
+// ---------- the ideal line ahead (drawn only; the speed physics never reads it) ----------
+// The game's own line, not a PSIA figure: round linked turns that would hold the trail's target speed
+// from where the skier is now. Every frame it is skied ahead from the skier's position, speed and ski
+// direction with the same physics as step(). The skis sweep at an even rate between ±A in turns
+// IDEAL_W m wide; A is the sweep that keeps the speed over a full turn on the pitch just ahead
+// (idealCal), opened up when faster than the target and closed when slower.
+const IDEAL_W = 9;                       // m, side to side, of one turn
+const IDEAL_KV = 0.1;                    // rad of sweep per m/s off the target speed
+const IDEAL_KX = 1.5*Math.PI/180;        // rad per m off the middle: the turns lean back toward it
+const IDEAL_AMAX = 130*Math.PI/180;      // the widest sweep: past across the hill, a little up it
+const IDEAL_LOOK = 1;                    // s: the sweep is set for the pitch about this far ahead
+const IDEAL_T = 4.5, IDEAL_DT = 1/30, IDEAL_GAP = 0.8;   // s skied ahead, its time step, m between dashes
+const TWO_PI = 2*Math.PI;
+// the ski turn rate (rad/s) for a sweep of A in a turn IDEAL_W wide, never faster than the skis can rotate
+const idealRate = (v, A) => Math.min(Math.max(v, 3)/clamp(IDEAL_W/(2*(1 - Math.cos(A))), 2, 40), ROT_RATE*Math.PI/180);
+// one step of g = {x, y, v, h}, turning toward target: the same speed physics as step(); keep the two in step
+function idealStep(T, g, target, pitch, rate, dt){
+  const maxd = rate*dt, turn = clamp(target - g.h, -maxd, maxd);
+  g.h += turn;
+  if (Math.cos(g.h) < 0) g.v *= Math.exp(-T.uphillSkid*Math.abs(turn));
+  g.v = Math.max(0, g.v + accel(g.v, g.h, pitch)*dt);
+  g.x += g.v*Math.sin(g.h)*dt; g.y += g.v*Math.cos(g.h)*dt;
+  return Math.abs(target - g.h) < 1e-4;    // reached: the turn is finished
+}
+// the sweep that holds the target speed over one full turn (-A to A and back) at this pitch, by bisection
+const idealCache = {};
+function idealCal(T, pitch){
+  const key = T.name + ':' + Math.round(pitch*2);
+  if (idealCache[key] !== undefined) return idealCache[key];
+  const gain = A => {                      // speed gained over the turn, m/s
+    const g = { x:0, y:0, v:T.target/3.6, h:-A };
+    let side = 1, flips = 0, n = 0;
+    while (flips < 2 && n++ < 2000) if (idealStep(T, g, side*A, pitch, idealRate(g.v, A), IDEAL_DT)){ side = -side; flips++; }
+    return g.v - T.target/3.6;
+  };
+  let lo = 2*Math.PI/180, hi = IDEAL_AMAX;
+  if (gain(hi) > 0) return idealCache[key] = hi;
+  if (gain(lo) < 0) return idealCache[key] = lo;
+  for (let i = 0; i < 20; i++){ const m = (lo + hi)/2; gain(m) > 0 ? lo = m : hi = m; }
+  return idealCache[key] = (lo + hi)/2;
+}
+const idealAmp = (T, v, y) => clamp(idealCal(T, pitchAt(T, y + v*IDEAL_LOOK)) + IDEAL_KV*(v - T.target/3.6), 2*Math.PI/180, IDEAL_AMAX);
+// where the ideal line turns next: base is the fall line nearest the skis, so full circles don't unwind
+const idealTarget = (side, A, x, base) => base + side*A - IDEAL_KX*x;
+function stepIdeal(){
+  const T = s.T, base = TWO_PI*Math.round(s.h/TWO_PI);
+  // the next turn goes the other way once the skier finishes this one, or ends it early by turning back
+  let A = idealAmp(T, s.v, s.y);
+  const side0 = s.idealSide, left = side0*(idealTarget(side0, A, s.x, base) - s.h);   // rad of this turn still to go
+  const turningBack = side0*(s.h - s.idealPrevH) < -1e-4 && side0*(s.h - base) > 0.5*A;
+  if (left < 3*Math.PI/180 || turningBack) s.idealSide = -side0;
+  s.idealPrevH = s.h;
+  const g = { x:s.x, y:s.y, v:s.v, h:s.h }, pts = [], lim = TRAIL_W/2 - 0.6;
+  let side = s.idealSide, d = 0, next = 0.95*SKIER_SCALE + 0.3;   // the first dashes start past the drawn ski tips
+  for (let t = 0; t < IDEAL_T && g.y < T.len; t += IDEAL_DT){
+    A = idealAmp(T, g.v, g.y);
+    if (idealStep(T, g, idealTarget(side, A, g.x, base), pitchAt(T, g.y), idealRate(g.v, A), IDEAL_DT)) side = -side;
+    if (Math.abs(g.x) > lim) g.x = Math.sign(g.x)*lim;
+    d += g.v*IDEAL_DT;
+    if (d >= next){ pts.push({ x:g.x, y:g.y, h:g.h }); next += IDEAL_GAP; }
+  }
+  s.ideal = pts;
+}
+
 // ---------- drawing ----------
 const skierSY = () => H*0.7;
 const toS = (x,y) => [W/2 + x*ppm, skierSY() - (y - s.y)*ppm];
@@ -413,7 +479,7 @@ function draw(){
   for (const side of [-1,1]){
     for (let i=1;i<s.tracks.length;i++){
       const a = s.tracks[i-1], b = s.tracks[i];
-      const ox = (h)=> Math.cos(h)*0.17*side, oy = (h)=> -Math.sin(h)*0.17*side;
+      const ox = (h)=> Math.cos(h)*TRACK_OFF*side, oy = (h)=> -Math.sin(h)*TRACK_OFF*side;
       const [x1,y1] = toS(a.x+ox(a.h), a.y+oy(a.h)), [x2,y2] = toS(b.x+ox(b.h), b.y+oy(b.h));
       ctx.strokeStyle = C.zone[b.z]; ctx.globalAlpha = .85;
       ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
@@ -424,14 +490,14 @@ function draw(){
   for (const p of s.spray){ if (p.life<=0) continue; const [px,py]=toS(p.x,p.y); ctx.globalAlpha=Math.min(1,p.life); ctx.fillStyle=C['ink-soft']; ctx.beginPath(); ctx.arc(px,py,2.2,0,Math.PI*2); ctx.fill(); }
   ctx.globalAlpha = 1;
 
+  drawIdeal();
   drawFan();
   drawSkier();
-  drawBody();
 
   if (s.flash){
     ctx.globalAlpha = Math.min(1, s.flash.t*2);
     ctx.font = '700 22px "Barlow Condensed", sans-serif'; ctx.textAlign = 'center';
-    ctx.fillStyle = s.flash.c; ctx.fillText(s.flash.text, bodyShown() ? (W - bodyBox().w - 16)/2 : W/2, 34);   // centred in the space left of the panel
+    ctx.fillStyle = s.flash.c; ctx.fillText(s.flash.text, W/2, 34);
     ctx.globalAlpha = 1;
   }
 }
@@ -439,7 +505,7 @@ function draw(){
 // around the skier: directions that speed you up (warm) or slow you down (cool), split by the hold direction
 function drawFan(){
   if (mode!=='run') return;
-  const [sx,sy] = toS(s.x, s.y), R = 3.4*ppm, h0 = s.hold*Math.PI/180;
+  const [sx,sy] = toS(s.x, s.y), R = 1.3*SKIER_SCALE*ppm, h0 = s.hold*Math.PI/180;   // a little past the drawn ski tips
   ctx.save(); ctx.translate(sx,sy);
   const seg = (a,b,col) => { if (b <= a) return; ctx.beginPath(); ctx.moveTo(0,0); ctx.arc(0,0,R,a-Math.PI/2,b-Math.PI/2); ctx.closePath(); ctx.fillStyle = col; ctx.fill(); };
   const up = Math.PI;
@@ -452,82 +518,52 @@ function drawFan(){
   ctx.restore();
 }
 
+// the skier: the skis and lower legs point where s.h points, the thighs rotate in the hips,
+// the pelvis turns a little and the torso least (stepBody)
 function drawSkier(){
-  const [sx,sy] = toS(s.x, s.y);
-  const k = ppm*1.35;               // drawn a touch larger than life for readability
-  ctx.save(); ctx.translate(sx,sy); ctx.rotate(s.h);
-  if (mode!=='run' && mode!=='menu') ctx.rotate(s.fallT*s.spin*0.4);
-  const skiW = Math.max(2.5, k*0.11 + 1.2);
-  ctx.fillStyle = C.ink;
-  for (const side of [-1,1]){
-    const fallSplay = mode==='run'||mode==='menu' ? 0 : side*Math.min(.6,s.fallT)*0.5;
-    ctx.save(); ctx.translate(side*0.17*k, 0); ctx.rotate(fallSplay);
-    roundRect(-skiW/2, -0.95*k, skiW, 1.7*k, skiW/2); ctx.fill();
-    ctx.restore();
-  }
-  ctx.rotate(s.torso - s.h);        // the torso turns less than the skis (stepBody)
-  ctx.fillStyle = C.jacket;
-  ctx.beginPath(); ctx.ellipse(0, 0.05*k, 0.3*k, 0.19*k, 0, 0, Math.PI*2); ctx.fill();
-  ctx.fillStyle = C.ink;
-  ctx.beginPath(); ctx.arc(0, -0.02*k, 0.13*k, 0, Math.PI*2); ctx.fill();
-  ctx.restore();
-}
-
-// the skier from above, zoomed in: skis and lower legs point where s.h points, the thighs rotate
-// in the hips, the pelvis turns a little and the torso least (stepBody)
-const bodyBox = () => {
-  const w = Math.round(clamp(Math.min(W, H*1.05)*0.30, Math.min(92, H*0.55), 136));
-  return { x: W - w - 8, y: 8, w, h: Math.round(w*1.12) };
-};
-const bodyShown = () => mode!=='menu' && bodyBox().w >= 64;   // a very short view has no room for it
-function drawBody(){
-  if (!bodyShown()) return;
-  const B = bodyBox(), label = B.w >= 88;
-  ctx.save();
-  // the background is see-through, so the trees and trail behind the panel still show
-  ctx.globalAlpha = .6; ctx.fillStyle = C.panel; roundRect(B.x, B.y, B.w, B.h, 8); ctx.fill(); ctx.globalAlpha = 1;
-  ctx.strokeStyle = C.line; ctx.lineWidth = 1; roundRect(B.x+.5, B.y+.5, B.w-1, B.h-1, 8); ctx.stroke();
-  ctx.font = '600 11px Barlow, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = C['ink-soft'];
-  if (label) ctx.fillText('From above', B.x+8, B.y+15);
-
-  const top = B.y + (label ? 20 : 6), bot = B.y + B.h - 20;
-  const cx = B.x + B.w/2, cy = (top + bot)/2, m = Math.min(B.w - 12, bot - top)/2;   // px per metre: a tip 0.95 m ahead stays inside
+  const [sx,sy] = toS(s.x, s.y), k = ppm*SKIER_SCALE, falling = mode!=='run' && mode!=='menu';
+  ctx.save(); ctx.translate(sx,sy);
+  if (falling) ctx.rotate(s.fallT*s.spin*0.4);    // a fall turns the whole skier
   // a point (x across, y back along the body, in metres) in a frame turned a from the fall line
-  const P = (a, x, y) => [cx + (x*Math.cos(a) - y*Math.sin(a))*m, cy + (x*Math.sin(a) + y*Math.cos(a))*m];
+  const P = (a, x, y, o = [0,0]) => [o[0] + (x*Math.cos(a) - y*Math.sin(a))*k, o[1] + (x*Math.sin(a) + y*Math.cos(a))*k];
   const line = (a, b, w, col) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); };
   const h = s.h, pv = pelvisDir(), t = s.torso;
-
-  // the fall line, as on the slope
-  ctx.strokeStyle = C['ink-soft']; ctx.lineWidth = 1.5; ctx.setLineDash([3,4]);
-  ctx.beginPath(); ctx.moveTo(cx, cy - m*0.75); ctx.lineTo(cx, top); ctx.stroke(); ctx.setLineDash([]);
-
   ctx.lineCap = 'round';
-  for (const side of [-1, 1]){                                // skis and boots
-    line(P(h, side*0.17, -0.95), P(h, side*0.17, 0.75), Math.max(3, 0.09*m), C.ink);
-    line(P(h, side*0.17, -0.12), P(h, side*0.17, 0.12), Math.max(5, 0.15*m), C.ink);
+  for (const side of [-1, 1]){                                // skis and boots; in a fall the skis splay
+    const boot = P(h, side*0.17, 0), a = h + (falling ? side*Math.min(.6, s.fallT)*0.5 : 0);
+    line(P(a, 0, -0.95, boot), P(a, 0, 0.75, boot), Math.max(2.5, 0.09*k), C.ink);
+    line(P(a, 0, -0.12, boot), P(a, 0, 0.12, boot), Math.max(4, 0.16*k), C.ink);
   }
   // the legs: from the hip joints on the pelvis, rotating in the hips, to knees over the skis
   const [px, py] = P(pv, 0, 0.05);
-  ctx.fillStyle = C.legs; ctx.beginPath(); ctx.ellipse(px, py, 0.15*m, 0.08*m, pv, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = C.legs; ctx.beginPath(); ctx.ellipse(px, py, 0.15*k, 0.08*k, pv, 0, Math.PI*2); ctx.fill();
   for (const side of [-1, 1]){
     const hip = P(pv, side*0.1, 0.05), knee = P(h, side*0.15, -0.32), ankle = P(h, side*0.17, -0.04);
-    line(ankle, knee, Math.max(3, 0.09*m), C.legs);
-    line(hip, knee, Math.max(4, 0.13*m), C.legs);
+    line(ankle, knee, Math.max(2, 0.09*k), C.legs);
+    line(hip, knee, Math.max(3, 0.13*k), C.legs);
   }
-  // the torso: the shoulders, the head, and an arrow where the chest faces
-  line(P(t, -0.23, -0.01), P(t, 0.23, -0.01), Math.max(4, 0.12*m), C.jacket);
-  const [hx, hy] = P(t, 0, -0.02);
-  ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(hx, hy, Math.max(3, 0.085*m), 0, Math.PI*2); ctx.fill();
-  const tip = P(t, 0, -0.62);
-  line(P(t, 0, -0.14), tip, 2, C.jacket);
-  ctx.fillStyle = C.jacket; ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...P(t, -0.07, -0.5)); ctx.lineTo(...P(t, 0.07, -0.5)); ctx.closePath(); ctx.fill();
-
-  // how far the legs have turned the skis from where the torso faces
-  const sep = Math.round(Math.abs(h - t)*180/Math.PI);
-  ctx.font = '600 11px Barlow, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = C['ink-soft'];
-  const words = `legs turned ${sep}°`;
-  ctx.fillText(ctx.measureText(words).width <= B.w - 12 ? words : sep+'°', cx, B.y + B.h - 7);
+  // the torso: shoulders and head, facing where s.torso points (stepBody)
+  line(P(t, -0.25, -0.01), P(t, 0.25, -0.01), Math.max(3, 0.15*k), C.jacket);
+  const [hx, hy] = P(t, 0, -0.03);
+  ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(hx, hy, Math.max(2.5, 0.09*k), 0, Math.PI*2); ctx.fill();
   ctx.restore();
+}
+
+// the ideal line ahead: two rows of short dashes, like tracks, fading with distance
+function drawIdeal(){
+  if (mode!=='run' || !s.ideal) return;
+  const pts = s.ideal, n = pts.length, half = 0.22;
+  ctx.lineCap = 'round'; ctx.lineWidth = Math.max(1.5, ppm*0.1); ctx.strokeStyle = C.good;
+  for (let i = 0; i < n; i++){
+    const p = pts[i], sh = Math.sin(p.h), ch = Math.cos(p.h);
+    ctx.globalAlpha = 0.8*(1 - i/n);
+    for (const side of [-1, 1]){
+      const ox = ch*TRACK_OFF*side, oy = -sh*TRACK_OFF*side;
+      const [x1, y1] = toS(p.x + ox - sh*half, p.y + oy - ch*half), [x2, y2] = toS(p.x + ox + sh*half, p.y + oy + ch*half);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 function roundRect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
 
@@ -641,7 +677,7 @@ function showMenu(){
     <p>This game is about turn shape and speed. Grab the wheel and turn it to turn your legs, and your legs turn the skis. Point the skis down the hill (the fall line) and you speed up. Turn them across the hill and you slow down. Keep turning and they point back up the hill, which stops you. Only near the speed that makes you fall, turning quickly, can you turn a full circle without stopping. Point them down again to go.</p>
     <p class="src">PSIA-AASI Alpine fundamental: “Control the skis' rotation with leg rotation, separate from the upper body.”</p>
     <p class="src">“Consistent speed is created by turn shape.” National Alpine Activities List</p>
-    <p style="font-size:14px;color:var(--ink-soft)">The pitch changes as you go, so one turn shape won’t hold your speed. The green marks around the wheel show the ski direction that holds it right now: inside them you speed up, outside them you slow down. The view from above in the corner shows your legs turning the skis under a torso that keeps facing down the hill.</p>
+    <p style="font-size:14px;color:var(--ink-soft)">The pitch changes as you go, so one turn shape won’t hold your speed. The green marks around the wheel show the ski direction that holds it right now: inside them you speed up, outside them you slow down. Your skier’s legs turn the skis under a torso that keeps facing down the hill. The dashed green tracks ahead show round turns that would hold your target speed from where you are now.</p>
     ${chipsHTML()}
     <div class="best"><b class="target" style="color:var(--ink)">${targetText()}</b><br><span class="bestv">${bestText()}</span></div>
     <button class="btn" id="go">Start run</button>`;
@@ -712,6 +748,7 @@ function frame(now){
     if (mode==='run'){ step(dt); if (mode==='done') showDone(); }
     else if (mode==='fall' || mode==='fallen') stepFall(dt);
     if (mode!=='menu' && mode!=='paused') stepBody(dt);
+    if (mode==='run') stepIdeal();
   }
   draw(); drawWheel(); updateUI();
   requestAnimationFrame(frame);

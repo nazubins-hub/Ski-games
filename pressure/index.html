@@ -187,8 +187,9 @@ const dirOf = a => [-Math.sin(a), 0, Math.cos(a)], rightOf = a => [Math.cos(a), 
 let speedKey = 'medium';
 try{ const saved = localStorage.getItem('pressure.speed'); if (saved && SPEEDS[saved]) speedKey = saved; }catch(e){}
 const pads = { edge:{ el:$('padEdge'), knob:$('knobEdge'), v:0, id:null, x0:0, key:0 }, rot:{ el:$('padRot'), knob:$('knobRot'), v:0, id:null, x0:0, key:0 } };
+const VIEW0 = { yaw:0, pitch:30*DEG };   // the starting view, and where Reset view goes: straight behind the skis, 30° above them
 const s = { pos:[0,0,0], uEff:0, steady:0, v:SPEEDS[speedKey]/3.6, phi:0, psi:0, beta:0, theta:0, turn:0, a:0, P:1, Pprev:1, Prate:0, setT:0,
-            state:'flat glide', tracks:[[], []], spray:[], lastTrack:null, camPhi:0, camYaw:0.6, camPitch:30*DEG, bend:[0,0], split:[0.5,0.5] };
+            state:'flat glide', tracks:[[], []], spray:[], lastTrack:null, camPhi:0, camYaw:VIEW0.yaw, camPitch:VIEW0.pitch, bend:[0,0], split:[0.5,0.5] };
 
 // ---------- pads: one finger each, so two thumbs work at once ----------
 for (const [name, pd] of Object.entries(pads)){
@@ -222,7 +223,6 @@ window.addEventListener('keyup', e => {
 });
 
 // ---------- the view: drag to orbit, double-tap or the button to reset ----------
-const VIEW0 = { yaw:0.6, pitch:30*DEG };
 let orbit = null, lastTap = 0;
 cv.addEventListener('pointerdown', e => {
   if (orbit) return;
@@ -321,7 +321,7 @@ function step(dt){
 let cam = null;
 function setCamera(){
   const target = add(s.pos, [0, 0.12, 0]), dist = 3.9;
-  const h = dirOf(s.camPhi + Math.PI + s.camYaw);                // behind the skis, swung to one side
+  const h = dirOf(s.camPhi + Math.PI + s.camYaw);                // behind the skis, swung round by camYaw (0 = straight behind)
   const pos = add(target, add(mul(h, dist*Math.cos(s.camPitch)), [0, dist*Math.sin(s.camPitch), 0]));
   const F = norm(sub(target, pos)), R = norm(cross(UP, F)), U = cross(F, R);
   cam = { pos, F, R, U, f: Math.min(W, H)*1.15, cx: W/2, cy: H*0.52 };

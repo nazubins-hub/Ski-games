@@ -19,7 +19,7 @@
   :root:not([data-theme="light"]){
     --snow:#0E1828; --snow-shade:#1A2940; --ink:#E5EDF6; --ink-soft:#93A3BA;
     --panel:#13213A; --line:#2A3C58; --good:#3FBF86; --warn:#F1B42F; --bad:#FF5C70; --cool:#5D8DFF;
-    --sky:#0E1828; --ground:#2A3B57; --groove:#4A5D7C; --ski:#5D8DFF; --boot:#0A1220;
+    --sky:#1A2940; --ground:#2A3B57; --groove:#4A5D7C; --ski:#5D8DFF; --boot:#0A1220;
     --scrim:rgba(14,24,40,.9);
     color-scheme: dark;
   }
@@ -27,7 +27,7 @@
 :root[data-theme="dark"]{
   --snow:#0E1828; --snow-shade:#1A2940; --ink:#E5EDF6; --ink-soft:#93A3BA;
   --panel:#13213A; --line:#2A3C58; --good:#3FBF86; --warn:#F1B42F; --bad:#FF5C70; --cool:#5D8DFF;
-  --sky:#0E1828; --ground:#2A3B57; --groove:#4A5D7C; --ski:#5D8DFF; --boot:#0A1220;
+  --sky:#1A2940; --ground:#2A3B57; --groove:#4A5D7C; --ski:#5D8DFF; --boot:#0A1220;
   --scrim:rgba(14,24,40,.9);
   color-scheme: dark;
 }
@@ -163,6 +163,7 @@ function resize(){
   const r = cv.getBoundingClientRect();
   W = r.width; H = r.height;
   cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+  if (viewFitted && s) s.camPitch = VIEW0.pitch();   // keep the start view fitted to the new shape until the player moves it
 }
 window.addEventListener('resize', resize);
 
@@ -187,9 +188,15 @@ const dirOf = a => [-Math.sin(a), 0, Math.cos(a)], rightOf = a => [Math.cos(a), 
 let speedKey = 'medium';
 try{ const saved = localStorage.getItem('pressure.speed'); if (saved && SPEEDS[saved]) speedKey = saved; }catch(e){}
 const pads = { edge:{ el:$('padEdge'), knob:$('knobEdge'), v:0, id:null, x0:0, key:0 }, rot:{ el:$('padRot'), knob:$('knobRot'), v:0, id:null, x0:0, key:0 } };
-const VIEW0 = { yaw:0, pitch:30*DEG };   // the starting view, and where Reset view goes: straight behind the skis, 30° above them
+// the camera: focal length per short side of the view, and the height of the skis on screen, as a share of the view
+const CAM_F = 1.15, CAM_CY = 0.52, HORIZON_AT = 0.2;
+// the starting view, and where Reset view goes: straight behind the skis, tipped down only as far as puts the horizon
+// a fifth of the way down the view, whatever its shape (about 15° on a short view, 22° on a tall one)
+const VIEW0 = { yaw:0, pitch: () => clamp(Math.atan((CAM_CY - HORIZON_AT)*H/(CAM_F*Math.min(W, H))), 10*DEG, 30*DEG) };
+let viewFitted = true;                   // false once the player drags the view, until Reset view
+const CAM_FOLLOW = 0.12;                 // s: how fast the camera swings round behind the skis' travel (0.6 fell up to 140° behind in a skid)
 const s = { pos:[0,0,0], uEff:0, steady:0, v:SPEEDS[speedKey]/3.6, phi:0, psi:0, beta:0, theta:0, turn:0, a:0, P:1, Pprev:1, Prate:0, setT:0,
-            state:'flat glide', tracks:[[], []], spray:[], lastTrack:null, camPhi:0, camYaw:VIEW0.yaw, camPitch:VIEW0.pitch, bend:[0,0], split:[0.5,0.5] };
+            state:'flat glide', tracks:[[], []], spray:[], lastTrack:null, camPhi:0, camYaw:VIEW0.yaw, camPitch:0, bend:[0,0], split:[0.5,0.5] };
 
 // ---------- pads: one finger each, so two thumbs work at once ----------
 for (const [name, pd] of Object.entries(pads)){
@@ -233,13 +240,13 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   if (!orbit || e.pointerId !== orbit.id) return;
-  s.camYaw += (e.clientX - orbit.x)*0.01;
+  s.camYaw += (e.clientX - orbit.x)*0.01; viewFitted = false;
   s.camPitch = clamp(s.camPitch + (e.clientY - orbit.y)*0.006, 10*DEG, 80*DEG);
   orbit.x = e.clientX; orbit.y = e.clientY;
 });
 const endOrbit = e => { if (orbit && e.pointerId === orbit.id){ orbit = null; cv.classList.remove('active'); } };
 cv.addEventListener('pointerup', endOrbit); cv.addEventListener('pointercancel', endOrbit); cv.addEventListener('lostpointercapture', endOrbit);
-function resetView(){ s.camYaw = VIEW0.yaw; s.camPitch = VIEW0.pitch; }
+function resetView(){ s.camYaw = VIEW0.yaw; s.camPitch = VIEW0.pitch(); viewFitted = true; }
 $('reset').onclick = resetView;
 
 // ---------- simulation ----------
@@ -314,7 +321,7 @@ function step(dt){
   }
   s.spray.forEach(q => { q.v[1] -= G*dt; q.p = add(q.p, mul(q.v, dt)); if (q.p[1] < 0){ q.p[1] = 0; q.life = Math.min(q.life, 0.15); } q.life -= dt; });
   s.spray = s.spray.filter(q => q.life > 0);
-  s.camPhi += wrap(s.phi - s.camPhi)*(1 - Math.exp(-dt/0.6));
+  s.camPhi += wrap(s.phi - s.camPhi)*(1 - Math.exp(-dt/CAM_FOLLOW));
 }
 
 // ---------- camera and projection ----------
@@ -324,7 +331,7 @@ function setCamera(){
   const h = dirOf(s.camPhi + Math.PI + s.camYaw);                // behind the skis, swung round by camYaw (0 = straight behind)
   const pos = add(target, add(mul(h, dist*Math.cos(s.camPitch)), [0, dist*Math.sin(s.camPitch), 0]));
   const F = norm(sub(target, pos)), R = norm(cross(UP, F)), U = cross(F, R);
-  cam = { pos, F, R, U, f: Math.min(W, H)*1.15, cx: W/2, cy: H*0.52 };
+  cam = { pos, F, R, U, f: Math.min(W, H)*CAM_F, cx: W/2, cy: H*CAM_CY };
 }
 function proj(p){
   const v = sub(p, cam.pos), z = dot(v, cam.F);
@@ -512,6 +519,7 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 resize();
+resetView();   // the start view depends on the view's shape, known only now
 requestAnimationFrame(t => { last = t; frame(t); });
 })();
 </script>

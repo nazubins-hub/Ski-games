@@ -94,6 +94,19 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
 .thumb::after{content:"";position:absolute;left:50%;top:14px;bottom:14px;width:4px;margin-left:-2px;border-radius:2px;background:var(--ink)}
 .slider-labels{display:flex;justify-content:space-between;font-size:15px;color:var(--ink-soft);padding:0 4px}
 #edgeVal{font-size:17px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+/* study: while paused or looking at a fall, step through the last few seconds and read what caused what */
+.study{position:absolute;z-index:3;padding:6px 8px 8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);box-shadow:0 2px 12px rgba(0,0,0,.14)}
+.study[hidden]{display:none}
+.st-row{display:flex;align-items:center;gap:6px}
+.st-btn{flex:none;width:40px;height:34px;padding:0;display:grid;place-items:center;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.st-btn:disabled{opacity:.35;cursor:default}
+.st-time{min-width:70px;text-align:center;font:600 14px Barlow,sans-serif;font-variant-numeric:tabular-nums}
+.st-tog{margin-left:auto;font:600 12px Barlow,sans-serif;padding:7px 9px;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink-soft);cursor:pointer}
+.st-tog[aria-pressed="true"]{color:var(--ink);border-color:var(--ink-soft)}
+.st-btn:focus-visible,.st-tog:focus-visible{outline:3px solid var(--ink-soft);outline-offset:1px}
+.st-why p{margin:5px 0 0;font-size:13px;line-height:1.3}
+.st-why p[hidden],.st-why[hidden]{display:none}
+.st-why b{margin-right:5px}
 </style>
 </head>
 <body>
@@ -104,7 +117,7 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
     <div class="stat"><span class="k">Speed</span><span class="v" id="speed">0</span></div>
     <button class="pause" id="pause" aria-label="Pause"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><rect x="1" y="1" width="4" height="14" rx="1" fill="currentColor"/><rect x="9" y="1" width="4" height="14" rx="1" fill="currentColor"/></svg></button>
     <div class="pausebar" id="pausebar" role="group" aria-label="Paused" hidden>
-      <div class="pb-text"><b>Paused</b><span id="pausedNote"></span></div>
+      <div class="pb-text"><b id="pbTitle">Paused</b><span id="pausedNote"></span></div>
       <button class="pb-btn" id="pbRestart">Restart</button>
       <button class="pb-btn" id="pbMenu">Menu</button>
       <button class="pb-btn go" id="resume">Resume</button>
@@ -132,6 +145,15 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
     </div>
     <div class="slider-labels"><span>Edge left</span><span id="edgeVal">Flat</span><span>Edge right</span></div>
   </section>
+  <div class="study" id="study" role="group" aria-label="Step through the last few seconds" hidden>
+    <div class="st-row">
+      <button class="st-btn" id="stBack" aria-label="Back one frame"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M9.5 1 L2.5 6 L9.5 11 Z" fill="currentColor"/></svg></button>
+      <span class="st-time" id="stTime">now</span>
+      <button class="st-btn" id="stFwd" aria-label="Forward one frame"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1 L9.5 6 L2.5 11 Z" fill="currentColor"/></svg></button>
+      <button class="st-tog" id="stTog" aria-pressed="true">Labels</button>
+    </div>
+    <div class="st-why" id="stWhy" aria-live="polite"><p id="stSkis"></p><p id="stBody"></p></div>
+  </div>
   <div class="overlay" id="overlay"><div class="card" id="card"></div></div>
 </main>
 
@@ -179,6 +201,7 @@ const input = { edge:0, keyDir:0, fast:false };
 let s = null, mode = 'menu';
 
 function newRun(){
+  resetReplay();
   const T = TRAILS[trailKey];
   const course = buildCourse(T);
   const gates = course.pts.map((p,i) => ({ y:p.y, x:p.x, state:null, color: i%2? 'gate-b':'gate-a' }));
@@ -242,6 +265,11 @@ slider.addEventListener('pointercancel', endDrag);
 slider.addEventListener('lostpointercapture', endDrag);
 
 window.addEventListener('keydown', e => {
+  if (mode==='paused' || mode==='look'){
+    if (e.key==='ArrowLeft' || e.key==='ArrowRight'){ stepStudy((e.key==='ArrowLeft' ? -1 : 1)*(e.shiftKey ? 10 : 1)); e.preventDefault(); return; }
+    const ae = document.activeElement, onButton = !!(ae && ae.closest && ae.closest('button, a'));
+    if (mode==='look' && (e.key==='Escape' || ((e.key===' ' || e.key==='Enter') && !onButton))){ backToCard(); e.preventDefault(); return; }
+  }
   if ((e.key==='Escape' || e.key==='p' || e.key==='P') && (mode==='run' || mode==='paused')){
     mode==='run' ? pause() : resume(); e.preventDefault(); return;
   }
@@ -558,7 +586,7 @@ function showMenu(){
     <p>Drag the slider to tip your skis on edge and link turns through the gates. Tip and flatten the skis progressively. Tip or flatten abruptly and you’ll fall.</p>
     <p class="src">PSIA-AASI Alpine fundamental: “Control edge angles through a combination of inclination and angulation.”</p>
     <p class="src">“Rate is the speed at which movement occurs.” Alpine Technical Manual, Ch. 6</p>
-    <p style="font-size:14px;color:var(--ink-soft)">Your tracks and the rate bar show your rate: green is progressive, amber is quick, red is abrupt. The skis in the corner tip as you edge and turn amber, then red, as balance runs low.</p>
+    <p style="font-size:14px;color:var(--ink-soft)">Your tracks and the rate bar show your rate: green is progressive, amber is quick, red is abrupt. The skis in the corner tip as you edge and turn amber, then red, as balance runs low. Pause any time (Esc or P) to step back through the last 5 seconds, frame by frame, with labels for what the skis and body are doing.</p>
     ${chipsHTML()}
     <div class="best">${bestText()}</div>
     <button class="btn" id="go">Start run</button>`;
@@ -581,8 +609,10 @@ function results(title, lead){
     </div>
     <div class="best">${rec ? 'New best on '+s.T.name : bestText()}</div>
     <button class="btn" id="again">Ski again</button>
+    ${title==='Fell' && replay.length ? '<button class="btn ghost" id="look">Look at the fall</button>' : ''}
     <button class="btn ghost" id="menu">Change trail</button>`;
   $('again').onclick = start; $('menu').onclick = showMenu;
+  if ($('look')) $('look').onclick = lookAtFall;
   overlay.hidden = false;
 }
 function showFall(){
@@ -600,23 +630,112 @@ function showDone(){
 function pause(){
   if (mode!=='run') return;
   mode = 'paused'; input.keyDir = 0; endDrag();
-  pausebar.hidden = false;
+  pausebar.hidden = false; $('pbTitle').textContent = 'Paused'; $('resume').textContent = 'Resume';
   showNote(s.passed + '/' + GATE_COUNT + ' gates');
+  if (!replay.length || replay[replay.length - 1].t < clock) record();   // unless the newest frame is already this one
+  openStudy(replay.length - 1, clock);   // the newest frame is the one paused on
   $('resume').focus({preventScroll:true});
 }
 // the line under "Paused" shows only when it fits whole: a phone's bar has room for just the word
 function showNote(text){
   const n = $('pausedNote'); n.textContent = text; n.hidden = false;
-  if (n.scrollWidth > n.clientWidth) n.hidden = true;
+  if (!text || n.scrollWidth > n.clientWidth) n.hidden = true;
 }
 // the control is locked while paused, so the run picks up exactly where it stopped
-function resume(){ pausebar.hidden = true; mode = 'run'; slider.focus({preventScroll:true}); last = performance.now(); }
+function resume(){ endStudy(); pausebar.hidden = true; mode = 'run'; slider.focus({preventScroll:true}); last = performance.now(); }
 const pausebar = $('pausebar');
-$('resume').onclick = resume;
-$('pbRestart').onclick = () => { pausebar.hidden = true; start(); };
-$('pbMenu').onclick = () => { pausebar.hidden = true; showMenu(); };
+// after a fall: hide the Fell card and study the frames that led to it, starting on the one the fall was judged on
+function lookAtFall(){
+  mode = 'look'; overlay.hidden = true;
+  pausebar.hidden = false; $('pbTitle').textContent = 'Fell'; $('resume').textContent = 'Back'; showNote('');
+  openStudy(fallIdx >= 0 ? fallIdx : replay.length - 1, fallIdx >= 0 ? replay[fallIdx].t : clock);
+  $('resume').focus({preventScroll:true});
+}
+function backToCard(){
+  endStudy(); pausebar.hidden = true; mode = 'fallen'; overlay.hidden = false;
+  const b = $('look'); if (b) b.focus({preventScroll:true});
+}
+$('resume').onclick = () => mode === 'look' ? backToCard() : resume();
+$('pbRestart').onclick = () => { endStudy(); pausebar.hidden = true; start(); };
+$('pbMenu').onclick = () => { endStudy(); pausebar.hidden = true; showMenu(); };
 $('pause').onclick = pause;
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+// ---------- study: this game's part ----------
+const GAME_ID = 'edgeRate', STUDY_AT = 'bottom';   // the skier rides at 70% of the view's height, so the panel sits below
+// a copy of a run state: the trail never changes and laid track points never change, so those are shared
+function snapState(o){ const { T, tracks, ...rest } = o, c = structuredClone(rest); c.T = T; c.tracks = tracks.slice(); return c; }
+const extrasGet = () => ({ edge:input.edge }), extrasSet = x => { input.edge = x.edge; };
+// the frame in words: what the skis do (the effect), then the body movement doing it (the cause), in the
+// rate meter's words (holding under 4°/s, then progressively, quickly, abruptly)
+function explain(c){
+  if (c.fallT > 0) return { fell:c.cause };
+  const ae = Math.round(Math.abs(c.edge)), side = c.edge < 0 ? 'left' : 'right';
+  const ar = Math.abs(c.rate), holding = ar < 4, way = c.rate < 0 ? 'left' : 'right';
+  const tipping = !holding && (ae < 2 || Math.sign(c.rate) === Math.sign(c.edge));
+  const rate = `${WORDS[c.zone ?? 0]}, ${Math.round(ar)}°/s`;
+  const skis = ae < 2 ? (holding ? 'Flat on the snow.' : `Flat, starting onto their ${way} edges.`)
+             : `On their ${side} edges at ${ae}°, ${holding ? 'holding that angle' : tipping ? 'tipping further' : 'flattening'}.`;
+  const body = holding ? 'Holds the edge angle steady.' : tipping ? `Tips the skis ${way} ${rate}.` : `Flattens the skis ${rate}.`;
+  return { skis, body };
+}
+
+// ---------- study: the last few seconds, frame by frame, with what caused what ----------
+// While paused, or looking at a fall, the view shows a recorded frame instead of the live one. A frame is
+// kept every REPLAY_DT s of the run and of the fall, the newest REPLAY_N of them. Showing one swaps a copy
+// of it in for s; leaving puts the live state back, so the run carries on exactly where it stopped.
+const REPLAY_DT = 1/30, REPLAY_N = 150;            // 5 s
+const study = $('study'), app = document.querySelector('.app');
+let replay = [], clock = 0, recAcc = 0, fallIdx = -1, studyI = -1, studyRef = 0, live = null;
+let labelsOn = true;
+try{ labelsOn = localStorage.getItem(GAME_ID + '.labels') !== 'off'; }catch(e){}
+function resetReplay(){ replay = []; clock = 0; recAcc = 0; fallIdx = -1; }
+function record(){
+  replay.push({ t:clock, s:snapState(s), x:extrasGet() });
+  if (replay.length > REPLAY_N){ replay.shift(); fallIdx--; }
+}
+// called every frame the run or the fall moves; fellNow marks the frame the fall was judged on
+function recordTick(dt, fellNow){
+  clock += dt; recAcc += dt;
+  if (fellNow){ record(); fallIdx = replay.length - 1; recAcc = 0; }
+  else if (recAcc >= REPLAY_DT){ recAcc %= REPLAY_DT; record(); }
+}
+function openStudy(i, refT){
+  live = { s, x:extrasGet() };
+  studyRef = refT; study.hidden = false; showFrame(i);
+}
+function showFrame(i){
+  studyI = clamp(i, 0, replay.length - 1);
+  const f = replay[studyI];
+  const was = s;
+  s = snapState(f.s); extrasSet(f.x);                // a fresh copy, so nothing drawn can change the record
+  if (typeof keepView === 'function') keepView(was, s);   // a view the player set (Pressure's orbit) stays put
+  const d = f.t - studyRef;
+  $('stTime').textContent = Math.abs(d) < 1e-6 ? (mode==='look' ? 'the fall' : 'now') : (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2) + ' s';
+  $('stBack').disabled = studyI === 0; $('stFwd').disabled = studyI === replay.length - 1;
+  const w = explain(s, f.x);
+  setLine('stSkis', w.fell ? 'Fell' : 'Skis', w.fell || w.skis);
+  setLine('stBody', 'Body', w.body || ''); $('stBody').hidden = !!w.fell;
+  placeStudy();
+}
+function setLine(id, head, text){ const b = document.createElement('b'); b.textContent = head; $(id).replaceChildren(b, text); }
+function stepStudy(n){ if (studyI >= 0) showFrame(studyI + n); }
+function endStudy(){
+  if (live){ const was = s; s = live.s; extrasSet(live.x); if (typeof keepView === 'function') keepView(was, s); live = null; }
+  study.hidden = true; studyI = -1;
+}
+// over the view, on the side away from the skier, inset from its edges
+function placeStudy(){
+  if (study.hidden) return;
+  const a = app.getBoundingClientRect(), r = cv.getBoundingClientRect();
+  study.style.left = (r.left - a.left + 8) + 'px'; study.style.width = (r.width - 16) + 'px';
+  study.style.top = (STUDY_AT === 'top' ? r.top - a.top + 8 : r.bottom - a.top - study.offsetHeight - 8) + 'px';
+}
+function showLabels(){ $('stWhy').hidden = !labelsOn; $('stTog').setAttribute('aria-pressed', labelsOn); placeStudy(); }
+$('stBack').onclick = () => stepStudy(-1); $('stFwd').onclick = () => stepStudy(1);
+$('stTog').onclick = () => { labelsOn = !labelsOn; try{ localStorage.setItem(GAME_ID + '.labels', labelsOn ? 'on' : 'off'); }catch(e){} showLabels(); };
+showLabels();
+window.addEventListener('resize', placeStudy);
 
 // ---------- loop ----------
 let last = performance.now();
@@ -626,8 +745,10 @@ function frame(now){
   // a zero dt would divide by zero in the rate and leave it NaN for the rest of the run
   dt = clamp(dt, 0, 1/30);
   if (dt > 0){
+    const was = mode;
     if (mode==='run'){ step(dt); if (mode==='done') showDone(); }
     else if (mode==='fall' || mode==='fallen') stepFall(dt);
+    if (was==='run' || was==='fall') recordTick(dt, was==='run' && mode==='fall');
   }
   draw(); updateUI();
   requestAnimationFrame(frame);

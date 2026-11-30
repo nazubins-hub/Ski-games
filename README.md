@@ -10,6 +10,15 @@ Small browser games and tools for teaching skiing, published with GitHub Pages.
 | [Ski-to-Ski Pressure](ski-to-ski/) | Pressure from ski to ski: more weight on the outside ski the harder the turn. The game's own timing target is an early move onto the new outside ski at each transition. The rear view shows the long outside leg and short inside leg. |
 | [Magnitude of Pressure](pressure/) | A sandbox with no score: edging and rotation, alone and combined, and the pressure they build against the snow. Carve, skid, pivot slip and edge set, with the skis bending and leaving tracks in a 3D view. |
 
+## Pausing to study a moment
+
+Pause any game (Esc, P or the pause button) and the picture freezes with
+nothing covering it. A panel then steps back and forth through the last
+5 seconds (◀ ▶ or the arrow keys, Shift for 10 frames), with labels for
+what the skis are doing and the body movement causing it. After a fall,
+*Look at the fall* on the Fell card opens the same view on the moment the
+fall was judged, to step back through what led to it.
+
 ## Layout
 
 Each game is a folder with its own `index.html`, so its link is
@@ -20,7 +29,8 @@ To add a game: create a folder, put the game in it as `index.html`, and add a
 card for it to `index.html` and a row to the table above.
 
 To check every game in a browser (desktop, dark phone with touch, storage
-blocked), run `node tools/smoke-test.js`. It needs Playwright's Chromium:
+blocked), run `node tools/smoke-test.js`; `node tools/study-check.js` checks
+the pause's frame stepping, labels and *Look at the fall*. It needs Playwright's Chromium:
 `npm install --no-save playwright && npx playwright install chromium`.
 
 Game text follows the PSIA-AASI language and rules in `claude-context/`

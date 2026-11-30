@@ -97,6 +97,19 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
 .btn{display:block;width:100%;font:700 22px "Barlow Condensed",sans-serif;padding:12px;border-radius:10px;border:0;background:var(--ink);color:var(--snow);cursor:pointer}
 .btn.ghost{background:transparent;color:var(--ink);font:600 15px Barlow,sans-serif;padding:10px;margin-top:6px}
 .card .back{margin:0 0 10px}
+/* study: while paused or looking at a fall, step through the last few seconds and read what caused what */
+.study{position:absolute;z-index:3;padding:6px 8px 8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);box-shadow:0 2px 12px rgba(0,0,0,.14)}
+.study[hidden]{display:none}
+.st-row{display:flex;align-items:center;gap:6px}
+.st-btn{flex:none;width:40px;height:34px;padding:0;display:grid;place-items:center;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.st-btn:disabled{opacity:.35;cursor:default}
+.st-time{min-width:70px;text-align:center;font:600 14px Barlow,sans-serif;font-variant-numeric:tabular-nums}
+.st-tog{margin-left:auto;font:600 12px Barlow,sans-serif;padding:7px 9px;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink-soft);cursor:pointer}
+.st-tog[aria-pressed="true"]{color:var(--ink);border-color:var(--ink-soft)}
+.st-btn:focus-visible,.st-tog:focus-visible{outline:3px solid var(--ink-soft);outline-offset:1px}
+.st-why p{margin:5px 0 0;font-size:13px;line-height:1.3}
+.st-why p[hidden],.st-why[hidden]{display:none}
+.st-why b{margin-right:5px}
 </style>
 </head>
 <body>
@@ -107,7 +120,7 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
     <button class="info" id="info" aria-label="How it works">?</button>
     <div class="pausebar" id="pausebar" role="group" aria-label="Paused" hidden>
       <a class="back" href="../" aria-label="All games">←</a>
-      <div class="pb-text"><b>Paused</b><span id="pausedNote"></span></div>
+      <div class="pb-text"><b id="pbTitle">Paused</b><span id="pausedNote"></span></div>
       <button class="pb-btn" id="help" aria-label="How it works">?</button>
       <button class="pb-btn go" id="resume">Resume</button>
     </div>
@@ -148,6 +161,15 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
       <span class="hint">drag ← turn left · turn right →</span>
     </div>
   </section>
+  <div class="study" id="study" role="group" aria-label="Step through the last few seconds" hidden>
+    <div class="st-row">
+      <button class="st-btn" id="stBack" aria-label="Back one frame"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M9.5 1 L2.5 6 L9.5 11 Z" fill="currentColor"/></svg></button>
+      <span class="st-time" id="stTime">now</span>
+      <button class="st-btn" id="stFwd" aria-label="Forward one frame"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1 L9.5 6 L2.5 11 Z" fill="currentColor"/></svg></button>
+      <button class="st-tog" id="stTog" aria-pressed="true">Labels</button>
+    </div>
+    <div class="st-why" id="stWhy" aria-live="polite"><p id="stSkis"></p><p id="stBody"></p></div>
+  </div>
   <div class="overlay" id="overlay"><div class="card" id="card">
     <h2>Magnitude of Pressure</h2>
     <p>Control how much pressure the skis build against the snow. Two thumbs: <b>Edge</b> tips the skis, <b>Rotate</b> turns them. Use them alone and together and watch the skis bend, the tracks they leave and the push from the snow.</p>
@@ -158,6 +180,7 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
       <li><b>Both, the same way:</b> a skid. The edge bites into the slide, pressure builds and speed scrubs off. Rotate a lot, then edge quickly: an edge set.</li>
       <li><b>Rotate against the edge:</b> once the edges engage, it can’t turn the skis that way. It steadies them along the edge instead, so any skid dies out and the skis carve.</li>
       <li>Speed multiplies it all. Drag the view to look from any side.</li>
+      <li>Pause any time (Esc or P) to step back through the last 5 seconds, frame by frame, with labels for what the skis and legs are doing. The view still turns while paused.</li>
     </ul>
     <button class="btn" id="go">Start</button>
   </div>
@@ -224,7 +247,7 @@ const CAM_F = 1.15, CAM_CY = 0.52, HORIZON_AT = 0.2;
 const VIEW0 = { yaw:0, pitch: () => clamp(Math.atan((CAM_CY - HORIZON_AT)*H/(CAM_F*Math.min(W, H))), 10*DEG, 30*DEG) };
 let viewFitted = true;                   // false once the player drags the view, until Reset view
 const CAM_FOLLOW = 0.12;                 // s: how fast the camera swings round behind the skis' travel (0.6 fell up to 140° behind in a skid)
-const s = { pos:[0,0,0], uEff:0, steady:0, v:SPEEDS[speedKey]/3.6, phi:0, psi:0, beta:0, theta:0, turn:0, a:0, P:1, Pprev:1, Prate:0, setT:0,
+let s = { pos:[0,0,0], uEff:0, steady:0, v:SPEEDS[speedKey]/3.6, phi:0, psi:0, beta:0, theta:0, turn:0, a:0, P:1, Pprev:1, Prate:0, setT:0,
             state:'flat glide', tracks:[[], []], spray:[], lastTrack:null, camPhi:0, camYaw:VIEW0.yaw, camPitch:0, bend:[0,0], split:[0.5,0.5] };
 let mode = 'intro';   // 'intro', 'run', 'paused' or 'help': the skis move only in 'run', when no card is up
 
@@ -254,6 +277,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (mode==='paused'){                                       // the pads are locked; Space or Enter resumes
+    if (e.key==='ArrowLeft' || e.key==='ArrowRight'){ stepStudy((e.key==='ArrowLeft' ? -1 : 1)*(e.shiftKey ? 10 : 1)); e.preventDefault(); return; }
     if ((e.key===' ' || e.key==='Enter') && !onButton()){ run(); e.preventDefault(); }
     return;
   }
@@ -546,6 +570,89 @@ function setSpeed(k){
 chips.forEach(c => c.onclick = () => setSpeed(c.dataset.k));
 setSpeed(speedKey);
 
+// ---------- study: this game's part ----------
+const GAME_ID = 'pressure', STUDY_AT = 'bottom';   // the skis sit in the middle of the view, so the panel sits below
+// a copy of the state: laid track points never change, so those are shared
+function snapState(o){ const { tracks, ...rest } = o, c = structuredClone(rest); c.tracks = tracks.map(t => t.slice()); return c; }
+const extrasGet = () => ({ edge:pads.edge.v, rot:pads.rot.v }), extrasSet = x => { pads.edge.v = x.edge; pads.rot.v = x.rot; };
+// the view the player dragged round stays put while stepping (the camera still swings behind the skis as it
+// did), and is kept on Resume
+function keepView(from, to){ to.camYaw = from.camYaw; to.camPitch = from.camPitch; }
+// the frame in words: what the skis do and the pressure it builds (the effect), then how the legs tip and turn
+// them (the cause)
+function explain(c){
+  const e = Math.round(c.theta/DEG), ae = Math.abs(e), side = e > 0 ? 'left' : 'right';
+  const sk = Math.abs(Math.round(c.beta/DEG)), P = c.P.toFixed(1) + '× body weight';
+  const R = Math.abs(c.turn) > 0.03 ? Math.round(c.v/Math.abs(c.turn)) : 0;
+  const skis = c.state === 'carve' ? `Carving: ${R ? `bent into a ${R} m arc` : 'running along their edges'}, ${P} against the snow.`
+    : c.state === 'skid' ? `Skidding ${sk}° sideways with the edges biting, ${P}.`
+    : c.state === 'pivot slip' ? `Pivot slip: flat, sliding ${sk}° sideways, ${P}.`
+    : c.state === 'edge set' ? `Edge set: the edges stop the slide, ${P}.`
+    : `Gliding flat, ${P}.`;
+  const rv = Math.round(Math.abs(c.uEff)*ROT_MAX);
+  const tip = ae < 2 ? 'Legs keep the skis flat' : `Legs tip the skis ${ae}° ${side}`;
+  const turn = c.steady > 0.15 && ae >= 8 ? ' and turn against the edge, steadying them'
+    : rv < 3 ? ', not turning them' : ` and turn them ${c.uEff > 0 ? 'left' : 'right'} ${rv < 40 ? 'slowly' : rv < 100 ? 'quickly' : 'rapidly'}, ${rv}°/s`;
+  return { skis, body:tip + turn + '.' };
+}
+
+// ---------- study: the last few seconds, frame by frame, with what caused what ----------
+// While paused, or looking at a fall, the view shows a recorded frame instead of the live one. A frame is
+// kept every REPLAY_DT s of the run and of the fall, the newest REPLAY_N of them. Showing one swaps a copy
+// of it in for s; leaving puts the live state back, so the run carries on exactly where it stopped.
+const REPLAY_DT = 1/30, REPLAY_N = 150;            // 5 s
+const study = $('study'), app = document.querySelector('.app');
+let replay = [], clock = 0, recAcc = 0, fallIdx = -1, studyI = -1, studyRef = 0, live = null;
+let labelsOn = true;
+try{ labelsOn = localStorage.getItem(GAME_ID + '.labels') !== 'off'; }catch(e){}
+function resetReplay(){ replay = []; clock = 0; recAcc = 0; fallIdx = -1; }
+function record(){
+  replay.push({ t:clock, s:snapState(s), x:extrasGet() });
+  if (replay.length > REPLAY_N){ replay.shift(); fallIdx--; }
+}
+// called every frame the run or the fall moves; fellNow marks the frame the fall was judged on
+function recordTick(dt, fellNow){
+  clock += dt; recAcc += dt;
+  if (fellNow){ record(); fallIdx = replay.length - 1; recAcc = 0; }
+  else if (recAcc >= REPLAY_DT){ recAcc %= REPLAY_DT; record(); }
+}
+function openStudy(i, refT){
+  live = { s, x:extrasGet() };
+  studyRef = refT; study.hidden = false; showFrame(i);
+}
+function showFrame(i){
+  studyI = clamp(i, 0, replay.length - 1);
+  const f = replay[studyI];
+  const was = s;
+  s = snapState(f.s); extrasSet(f.x);                // a fresh copy, so nothing drawn can change the record
+  if (typeof keepView === 'function') keepView(was, s);   // a view the player set (Pressure's orbit) stays put
+  const d = f.t - studyRef;
+  $('stTime').textContent = Math.abs(d) < 1e-6 ? (mode==='look' ? 'the fall' : 'now') : (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2) + ' s';
+  $('stBack').disabled = studyI === 0; $('stFwd').disabled = studyI === replay.length - 1;
+  const w = explain(s, f.x);
+  setLine('stSkis', w.fell ? 'Fell' : 'Skis', w.fell || w.skis);
+  setLine('stBody', 'Body', w.body || ''); $('stBody').hidden = !!w.fell;
+  placeStudy();
+}
+function setLine(id, head, text){ const b = document.createElement('b'); b.textContent = head; $(id).replaceChildren(b, text); }
+function stepStudy(n){ if (studyI >= 0) showFrame(studyI + n); }
+function endStudy(){
+  if (live){ const was = s; s = live.s; extrasSet(live.x); if (typeof keepView === 'function') keepView(was, s); live = null; }
+  study.hidden = true; studyI = -1;
+}
+// over the view, on the side away from the skier, inset from its edges
+function placeStudy(){
+  if (study.hidden) return;
+  const a = app.getBoundingClientRect(), r = cv.getBoundingClientRect();
+  study.style.left = (r.left - a.left + 8) + 'px'; study.style.width = (r.width - 16) + 'px';
+  study.style.top = (STUDY_AT === 'top' ? r.top - a.top + 8 : r.bottom - a.top - study.offsetHeight - 8) + 'px';
+}
+function showLabels(){ $('stWhy').hidden = !labelsOn; $('stTog').setAttribute('aria-pressed', labelsOn); placeStudy(); }
+$('stBack').onclick = () => stepStudy(-1); $('stFwd').onclick = () => stepStudy(1);
+$('stTog').onclick = () => { labelsOn = !labelsOn; try{ localStorage.setItem(GAME_ID + '.labels', labelsOn ? 'on' : 'off'); }catch(e){} showLabels(); };
+showLabels();
+window.addEventListener('resize', placeStudy);
+
 // ---------- run, pause and the cards ----------
 // Paused is a freeze frame: only the top bar changes, into the pause bar, so the skis, tracks, force arrow,
 // readout and pads stay in view as they were, and the view can still be dragged round them.
@@ -560,18 +667,21 @@ let pausedNote = '';
 function show(screen){                   // 'run', 'paused' or 'card' (the intro and How it works)
   overlay.hidden = screen !== 'card'; pausebar.hidden = screen !== 'paused';
   pauseBtn.style.visibility = screen === 'run' ? 'visible' : 'hidden';
+  study.hidden = !(screen === 'paused' && studyI >= 0); placeStudy();
   if (screen === 'paused') showNote(pausedNote);
 }
 // the line under "Paused" shows only when it fits whole: a phone's bar has room for just the word
 function showNote(text){
   const n = $('pausedNote'); n.textContent = text; n.hidden = false;
-  if (n.scrollWidth > n.clientWidth) n.hidden = true;
+  if (!text || n.scrollWidth > n.clientWidth) n.hidden = true;
 }
-function run(){ mode = 'run'; show('run'); pads.edge.el.focus({preventScroll:true}); }
+function run(){ endStudy(); mode = 'run'; show('run'); pads.edge.el.focus({preventScroll:true}); }
 function pause(){
   if (mode !== 'run') return;
   mode = 'paused'; releaseInput();
   pausedNote = `In ${/^[aeiou]/.test(s.state) ? 'an' : 'a'} ${s.state} at ${Math.round(s.v*3.6)} km/h`;
+  if (!replay.length || replay[replay.length - 1].t < clock) record();   // unless the newest frame is already this one
+  openStudy(replay.length - 1, clock);   // the newest frame is the one paused on
   show('paused'); $('resume').focus({preventScroll:true});
 }
 function showHelp(){
@@ -595,7 +705,7 @@ let last = performance.now();
 function frame(now){
   let dt = (now - last)/1000; last = now;
   dt = clamp(dt, 0, 1/30);
-  if (dt > 0 && mode==='run') step(dt);
+  if (dt > 0 && mode==='run'){ step(dt); recordTick(dt, false); }
   draw(); updateUI();
   requestAnimationFrame(frame);
 }

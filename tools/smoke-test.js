@@ -3,7 +3,8 @@
 // every game in three setups, and fails if a page throws, scrolls sideways, shows the wrong
 // theme, or a game doesn't start, pause or answer its keys and its pointer/touch control.
 // A pause must be a freeze frame: the pause bar (#pausebar) shows, no card covers the scene,
-// and the picture holds still.
+// and the picture holds still; its study panel (#study) opens at "now" and ← steps back a frame.
+// tools/study-check.js covers the rest of the study panel and Look at the fall.
 //
 //   node tools/smoke-test.js                  every page, every setup
 //   node tools/smoke-test.js --only rotary    one game (its folder name), plus the home page
@@ -178,6 +179,14 @@ async function checkGame(pg, setup, game, problems) {
       const before = await gamePicture(pg);
       await pg.waitForTimeout(300);
       if (before !== await gamePicture(pg)) problems.push("the picture doesn't hold still while paused");
+      // the study panel: ← steps back a frame, and the picture shows it
+      const studyTime = () => pg.evaluate(() => { const p = document.getElementById('study'), t = document.getElementById('stTime'); return p && !p.hidden && t ? t.textContent : null; });
+      if (await studyTime() !== 'now') problems.push('pausing does not open the study panel at "now"');
+      else {
+        await pg.keyboard.press('ArrowLeft');
+        await pg.waitForTimeout(80);
+        if (!/^−/.test(await studyTime() || '')) problems.push("← doesn't step back a frame while paused");
+      }
     }
     await pg.keyboard.press('Escape');
     await pg.waitForTimeout(150);

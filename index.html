@@ -38,6 +38,10 @@ a.game h2{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:7
 a.game p{margin:0;font-size:15px}
 a.game .src{margin-top:8px;font-size:13px;color:var(--ink-soft);border-left:3px solid var(--accent);padding-left:10px}
 .stripe{display:flex;height:6px;border-radius:3px;overflow:hidden;margin:0 0 12px;width:72px}
+.head{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+.head .stripe{margin:0;flex:none}
+.tag{font-size:12px;font-weight:600;line-height:1.4;color:var(--ink-soft);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.vh{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 .stripe i{flex:1}
 footer{margin-top:40px;font-size:13px;color:var(--ink-soft)}
 @media (prefers-reduced-motion: reduce){a.game{transition:none}}
@@ -51,7 +55,7 @@ footer{margin-top:40px;font-size:13px;color:var(--ink-soft)}
   <ul>
     <li>
       <a class="game" href="edge-rate/">
-        <span class="stripe" aria-hidden="true"><i style="background:var(--good)"></i><i style="background:var(--warn)"></i><i style="background:var(--bad)"></i></span>
+        <span class="head"><span class="stripe" aria-hidden="true"><i style="background:var(--good)"></i><i style="background:var(--warn)"></i><i style="background:var(--bad)"></i></span><span class="tag"><span class="vh">Fundamental: </span>Edging</span></span>
         <h2>Edging</h2>
         <p>Tip your skis on edge with a slider and link turns through the gates. Change edge angle progressively. Move it abruptly and you fall.</p>
         <p class="src">PSIA-AASI Alpine fundamental: “Control edge angles through a combination of inclination and angulation.”</p>
@@ -59,7 +63,7 @@ footer{margin-top:40px;font-size:13px;color:var(--ink-soft)}
     </li>
     <li>
       <a class="game" href="rotary/">
-        <span class="stripe" aria-hidden="true"><i style="background:var(--accent)"></i><i style="background:var(--good)"></i><i style="background:var(--bad)"></i></span>
+        <span class="head"><span class="stripe" aria-hidden="true"><i style="background:var(--accent)"></i><i style="background:var(--good)"></i><i style="background:var(--bad)"></i></span><span class="tag"><span class="vh">Fundamental: </span>Rotation</span></span>
         <h2>Rotary</h2>
         <p>Turn shape and speed: turn your skis with a wheel. Down the hill you speed up, across the hill you slow down. Hold a steady speed as the pitch changes.</p>
         <p class="src">PSIA-AASI Alpine fundamental: “Control the skis' rotation with leg rotation, separate from the upper body.”</p>
@@ -67,7 +71,7 @@ footer{margin-top:40px;font-size:13px;color:var(--ink-soft)}
     </li>
     <li>
       <a class="game" href="fore-aft/">
-        <span class="stripe" aria-hidden="true"><i style="background:var(--bad)"></i><i style="background:var(--good)"></i><i style="background:var(--bad)"></i></span>
+        <span class="head"><span class="stripe" aria-hidden="true"><i style="background:var(--bad)"></i><i style="background:var(--good)"></i><i style="background:var(--bad)"></i></span><span class="tag"><span class="vh">Fundamental: </span>Fore/aft</span></span>
         <h2>Fore/Aft Pressure</h2>
         <p>A side view over rollers, dips and the odd jump. Move your hips forward and back to keep your center of mass, your balance point, over your feet as the terrain pitches your skis.</p>
         <p class="src">PSIA-AASI Alpine fundamental: “Control the relationship of the center of mass to the base of support to direct pressure along the length of the skis.”</p>
@@ -75,7 +79,7 @@ footer{margin-top:40px;font-size:13px;color:var(--ink-soft)}
     </li>
     <li>
       <a class="game" href="ski-to-ski/">
-        <span class="stripe" aria-hidden="true"><i style="background:var(--bad)"></i><i style="background:var(--good)"></i><i style="background:var(--warn)"></i></span>
+        <span class="head"><span class="stripe" aria-hidden="true"><i style="background:var(--bad)"></i><i style="background:var(--good)"></i><i style="background:var(--warn)"></i></span><span class="tag"><span class="vh">Fundamental: </span>Ski to ski</span></span>
         <h2>Ski-to-Ski Pressure</h2>
         <p>Seen from behind, follow a curving course and move your weight from ski to ski: more on the outside ski the harder the turn, and across to the new outside ski at every transition.</p>
         <p class="src">PSIA-AASI Alpine fundamental: “Control pressure from ski to ski and direct pressure toward the outside ski.”</p>
@@ -83,7 +87,7 @@ footer{margin-top:40px;font-size:13px;color:var(--ink-soft)}
     </li>
     <li>
       <a class="game" href="pressure/">
-        <span class="stripe" aria-hidden="true"><i style="background:var(--good)"></i><i style="background:var(--warn)"></i><i style="background:var(--bad)"></i></span>
+        <span class="head"><span class="stripe" aria-hidden="true"><i style="background:var(--good)"></i><i style="background:var(--warn)"></i><i style="background:var(--bad)"></i></span><span class="tag"><span class="vh">Fundamental: </span>Pressure magnitude</span></span>
         <h2>Magnitude of Pressure</h2>
         <p>A sandbox, no score: tip and turn a pair of skis with two thumbs, in 3D, and watch them carve, skid and pivot, bend, leave tracks and build pressure against the snow.</p>
         <p class="src">PSIA-AASI Alpine fundamental: “Regulate the magnitude of pressure created through ski/snow interaction.”</p>

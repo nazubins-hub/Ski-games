@@ -43,6 +43,20 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
 .info{width:30px;height:30px;padding:0;border-radius:50%;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);font:700 15px Barlow,sans-serif;cursor:pointer}
 .pause{width:30px;height:30px;padding:0;display:grid;place-items:center;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 .info:focus-visible,.pause:focus-visible{outline:3px solid var(--ink-soft);outline-offset:1px}
+/* paused: the top bar turns into this slim bar, and nothing else is covered, so the frozen skis can be studied
+   (and the view still orbits) */
+.top{position:relative}
+.pausebar{position:absolute;inset:0;z-index:3;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--panel);border-bottom:1.5px solid var(--line)}
+.pausebar[hidden]{display:none}
+.pausebar .back{padding:6px 4px 6px 0;font-size:18px}
+.pb-text{flex:1;min-width:0;line-height:1.1}
+.pb-text b{display:block;font:700 20px "Barlow Condensed","Arial Narrow",sans-serif}
+.pb-text span[hidden]{display:none}
+.pb-text span{display:block;font-size:12px;color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pb-btn{flex:none;font:600 14px Barlow,sans-serif;padding:6px 9px;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;white-space:nowrap}
+.pb-btn.go{font:700 18px "Barlow Condensed",sans-serif;padding:5px 12px;background:var(--ink);border-color:var(--ink);color:var(--snow)}
+.pb-btn:focus-visible{outline:3px solid var(--ink-soft);outline-offset:1px}
+@media (max-width:340px){ .pausebar{gap:5px} .pb-text b{font-size:19px} .pb-btn{font-size:13px;padding:7px 7px} .pb-btn.go{font-size:16px;padding:6px 10px} }
 .chips{display:flex;gap:6px;padding:0 12px 6px}
 .chip{flex:1;font:600 14px Barlow,sans-serif;padding:7px 0;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 .chip small{font-weight:500;color:var(--ink-soft)}
@@ -91,6 +105,12 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
     <a class="back" href="../">← <span class="bk">All games</span></a>
     <h1>Magnitude of Pressure</h1>
     <button class="info" id="info" aria-label="How it works">?</button>
+    <div class="pausebar" id="pausebar" role="group" aria-label="Paused" hidden>
+      <a class="back" href="../" aria-label="All games">←</a>
+      <div class="pb-text"><b>Paused</b><span id="pausedNote"></span></div>
+      <button class="pb-btn" id="help" aria-label="How it works">?</button>
+      <button class="pb-btn go" id="resume">Resume</button>
+    </div>
     <button class="pause" id="pause" aria-label="Pause"><svg width="12" height="14" viewBox="0 0 14 16" aria-hidden="true"><rect x="1" y="1" width="4" height="14" rx="1" fill="currentColor"/><rect x="9" y="1" width="4" height="14" rx="1" fill="currentColor"/></svg></button>
   </div>
   <div class="chips" role="group" aria-label="Speed">
@@ -141,13 +161,7 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
     </ul>
     <button class="btn" id="go">Start</button>
   </div>
-  <div class="card" id="pausedCard" hidden>
-    <a class="back" href="../">← All games</a>
-    <h2>Paused</h2>
-    <p id="pausedNow"></p>
-    <button class="btn" id="resume">Resume</button>
-    <button class="btn ghost" id="help">How it works</button>
-  </div></div>
+  </div>
 </main>
 
 <script>
@@ -217,7 +231,7 @@ let mode = 'intro';   // 'intro', 'run', 'paused' or 'help': the skis move only 
 // ---------- pads: one finger each, so two thumbs work at once ----------
 for (const [name, pd] of Object.entries(pads)){
   pd.el.addEventListener('pointerdown', e => {
-    if (!overlay.hidden || pd.id !== null) return;    // a second finger on the same pad is ignored
+    if (mode!=='run' || pd.id !== null) return;       // locked when paused; a second finger on the same pad is ignored
     pd.el.setPointerCapture(e.pointerId); pd.id = e.pointerId; pd.x0 = e.clientX - pd.v*pd.el.clientWidth*0.4;
     pd.el.classList.add('active'); e.preventDefault();
   });
@@ -233,12 +247,14 @@ window.addEventListener('keydown', e => {
   if ((e.key==='Escape' || e.key==='p' || e.key==='P') && (mode==='run' || mode==='paused')){
     mode==='run' ? pause() : run(); e.preventDefault(); return;
   }
+  const onButton = () => { const ae = document.activeElement; return !!(ae && ae.closest && ae.closest('button, a')); };
   if (!overlay.hidden){
-    if (e.key==='Escape'){ run(); e.preventDefault(); }       // closes the intro and How it works
-    else if (e.key===' ' || e.key==='Enter'){
-      const ae = document.activeElement;
-      if (!(ae && ae.closest && ae.closest('button, a'))){ visibleCard().querySelector('.btn').click(); e.preventDefault(); }
-    }
+    if (e.key==='Escape'){ closeCard(); e.preventDefault(); }  // closes the intro and How it works
+    else if ((e.key===' ' || e.key==='Enter') && !onButton()){ closeCard(); e.preventDefault(); }
+    return;
+  }
+  if (mode==='paused'){                                       // the pads are locked; Space or Enter resumes
+    if ((e.key===' ' || e.key==='Enter') && !onButton()){ run(); e.preventDefault(); }
     return;
   }
   const k = e.key.toLowerCase();
@@ -531,35 +547,48 @@ chips.forEach(c => c.onclick = () => setSpeed(c.dataset.k));
 setSpeed(speedKey);
 
 // ---------- run, pause and the cards ----------
-const introCard = $('card'), pausedCard = $('pausedCard'), pauseBtn = $('pause');
-const visibleCard = () => introCard.hidden ? pausedCard : introCard;
-function showCard(c){
-  introCard.hidden = c !== introCard; pausedCard.hidden = c !== pausedCard;
-  overlay.hidden = false; pauseBtn.style.visibility = 'hidden';
-}
+// Paused is a freeze frame: only the top bar changes, into the pause bar, so the skis, tracks, force arrow,
+// readout and pads stay in view as they were, and the view can still be dragged round them.
+const pausebar = $('pausebar'), pauseBtn = $('pause');
+let helpFrom = 'run';                    // where closing How it works goes back to
 // let go of every key, finger and view drag, so nothing is still pushing when the skis start again
 function releaseInput(){
   for (const pd of Object.values(pads)){ pd.key = 0; if (pd.id !== null){ pd.id = null; pd.el.classList.remove('active'); } }
   if (orbit){ orbit = null; cv.classList.remove('active'); }
 }
-function run(){
-  mode = 'run'; overlay.hidden = true; pauseBtn.style.visibility = 'visible';
-  pads.edge.el.focus({preventScroll:true});
+let pausedNote = '';
+function show(screen){                   // 'run', 'paused' or 'card' (the intro and How it works)
+  overlay.hidden = screen !== 'card'; pausebar.hidden = screen !== 'paused';
+  pauseBtn.style.visibility = screen === 'run' ? 'visible' : 'hidden';
+  if (screen === 'paused') showNote(pausedNote);
 }
+// the line under "Paused" shows only when it fits whole: a phone's bar has room for just the word
+function showNote(text){
+  const n = $('pausedNote'); n.textContent = text; n.hidden = false;
+  if (n.scrollWidth > n.clientWidth) n.hidden = true;
+}
+function run(){ mode = 'run'; show('run'); pads.edge.el.focus({preventScroll:true}); }
 function pause(){
   if (mode !== 'run') return;
   mode = 'paused'; releaseInput();
-  $('pausedNow').textContent = `In ${/^[aeiou]/.test(s.state) ? 'an' : 'a'} ${s.state} at ${Math.round(s.v*3.6)} km/h.`;
-  showCard(pausedCard); $('resume').focus({preventScroll:true});
+  pausedNote = `In ${/^[aeiou]/.test(s.state) ? 'an' : 'a'} ${s.state} at ${Math.round(s.v*3.6)} km/h`;
+  show('paused'); $('resume').focus({preventScroll:true});
 }
 function showHelp(){
-  if (mode !== 'intro'){ releaseInput(); mode = 'help'; $('go').textContent = 'Resume'; }
-  showCard(introCard); $('go').focus({preventScroll:true});
+  if (mode === 'run' || mode === 'paused'){
+    releaseInput(); helpFrom = mode; mode = 'help';
+    $('go').textContent = helpFrom === 'paused' ? 'Back' : 'Resume';
+  }
+  show('card'); $('go').focus({preventScroll:true});
 }
-$('go').onclick = run; $('resume').onclick = run;
+function closeCard(){
+  if (mode === 'help' && helpFrom === 'paused'){ mode = 'paused'; show('paused'); $('resume').focus({preventScroll:true}); }
+  else run();
+}
+$('go').onclick = closeCard; $('resume').onclick = run;
 $('help').onclick = showHelp; $('info').onclick = showHelp; pauseBtn.onclick = pause;
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-showCard(introCard);
+show('card');
 
 // ---------- loop ----------
 let last = performance.now();

@@ -2,6 +2,8 @@
 // Smoke test for the Ski games. Serves this repo on a local port, opens the home page and
 // every game in three setups, and fails if a page throws, scrolls sideways, shows the wrong
 // theme, or a game doesn't start, pause or answer its keys and its pointer/touch control.
+// A pause must be a freeze frame: the pause bar (#pausebar) shows, no card covers the scene,
+// and the picture holds still.
 //
 //   node tools/smoke-test.js                  every page, every setup
 //   node tools/smoke-test.js --only rotary    one game (its folder name), plus the home page
@@ -82,6 +84,11 @@ function serve() {
 
 // ---------- checks inside a page ----------
 const overlayShown = pg => pg.evaluate(() => { const o = document.getElementById('overlay'); return !!o && !o.hidden; });
+const pauseShown = pg => pg.evaluate(() => { const b = document.getElementById('pausebar'); return !!b && !b.hidden; });
+const gamePicture = pg => pg.evaluate(() => {
+  const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  return c ? c.toDataURL() : '';
+});
 const sliderValues = pg => pg.$$eval('[role="slider"]', els => els.map(e => e.getAttribute('aria-valuenow')));
 const changed = (a, b) => a.some((v, i) => v !== b[i]);
 
@@ -165,10 +172,16 @@ async function checkGame(pg, setup, game, problems) {
   if (!NO_PAUSE.has(game)) {
     await pg.keyboard.press('Escape');
     await pg.waitForTimeout(150);
-    if (!(await overlayShown(pg))) problems.push('Esc did not pause the run');
+    if (!(await pauseShown(pg))) problems.push('Esc did not pause the run (no pause bar)');
+    else {
+      if (await overlayShown(pg)) problems.push('the pause hides the scene behind a card');
+      const before = await gamePicture(pg);
+      await pg.waitForTimeout(300);
+      if (before !== await gamePicture(pg)) problems.push("the picture doesn't hold still while paused");
+    }
     await pg.keyboard.press('Escape');
     await pg.waitForTimeout(150);
-    if (await overlayShown(pg)) { problems.push('Esc did not resume the run'); return; }
+    if (await pauseShown(pg) || await overlayShown(pg)) { problems.push('Esc did not resume the run'); return; }
   }
 
   const right = await keyMoves(pg, 'ArrowRight');

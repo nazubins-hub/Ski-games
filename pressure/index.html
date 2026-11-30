@@ -41,6 +41,8 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
 .back:hover,.back:focus-visible{color:var(--ink);text-decoration:underline}
 .top h1{flex:1;margin:0;font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .info{width:30px;height:30px;padding:0;border-radius:50%;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);font:700 15px Barlow,sans-serif;cursor:pointer}
+.pause{width:30px;height:30px;padding:0;display:grid;place-items:center;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.info:focus-visible,.pause:focus-visible{outline:3px solid var(--ink-soft);outline-offset:1px}
 .chips{display:flex;gap:6px;padding:0 12px 6px}
 .chip{flex:1;font:600 14px Barlow,sans-serif;padding:7px 0;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 .chip small{font-weight:500;color:var(--ink-soft)}
@@ -67,6 +69,9 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
 .pad .knob{position:absolute;top:62px;left:50%;width:46px;height:46px;margin:-21px 0 0 -23px;border-radius:50%;background:var(--panel);border:3px solid var(--ink);box-shadow:0 2px 6px rgba(0,0,0,.18);display:grid;place-items:center}
 .pad .knob svg{display:block}
 @media (max-width:360px){ .top h1{font-size:18px} .back{font-size:13px} }
+/* on a phone the top bar is short of room for the title, ?, and pause: the link shows just its arrow */
+@media (max-width:340px){ .top h1{font-size:17px} }
+@media (max-width:440px){ .top .back{padding:6px 4px 6px 0;font-size:18px} .top .back .bk{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap} }
 .overlay{position:absolute;inset:0;z-index:2;display:flex;padding:20px;background:var(--scrim);overflow-y:auto}
 .overlay[hidden]{display:none}
 .card{max-width:360px;margin:auto}
@@ -76,14 +81,17 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
 .card ul{margin:0 0 14px;padding-left:18px;font-size:14px;line-height:1.45;color:var(--ink-soft)}
 .card li b{color:var(--ink)}
 .btn{display:block;width:100%;font:700 22px "Barlow Condensed",sans-serif;padding:12px;border-radius:10px;border:0;background:var(--ink);color:var(--snow);cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);font:600 15px Barlow,sans-serif;padding:10px;margin-top:6px}
+.card .back{margin:0 0 10px}
 </style>
 </head>
 <body>
 <main class="app">
   <div class="top">
-    <a class="back" href="../">← All games</a>
+    <a class="back" href="../">← <span class="bk">All games</span></a>
     <h1>Magnitude of Pressure</h1>
     <button class="info" id="info" aria-label="How it works">?</button>
+    <button class="pause" id="pause" aria-label="Pause"><svg width="12" height="14" viewBox="0 0 14 16" aria-hidden="true"><rect x="1" y="1" width="4" height="14" rx="1" fill="currentColor"/><rect x="9" y="1" width="4" height="14" rx="1" fill="currentColor"/></svg></button>
   </div>
   <div class="chips" role="group" aria-label="Speed">
     <button class="chip" data-k="slow">Slow <small>20</small></button>
@@ -132,6 +140,13 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
       <li>Speed multiplies it all. Drag the view to look from any side.</li>
     </ul>
     <button class="btn" id="go">Start</button>
+  </div>
+  <div class="card" id="pausedCard" hidden>
+    <a class="back" href="../">← All games</a>
+    <h2>Paused</h2>
+    <p id="pausedNow"></p>
+    <button class="btn" id="resume">Resume</button>
+    <button class="btn ghost" id="help">How it works</button>
   </div></div>
 </main>
 
@@ -197,6 +212,7 @@ let viewFitted = true;                   // false once the player drags the view
 const CAM_FOLLOW = 0.12;                 // s: how fast the camera swings round behind the skis' travel (0.6 fell up to 140° behind in a skid)
 const s = { pos:[0,0,0], uEff:0, steady:0, v:SPEEDS[speedKey]/3.6, phi:0, psi:0, beta:0, theta:0, turn:0, a:0, P:1, Pprev:1, Prate:0, setT:0,
             state:'flat glide', tracks:[[], []], spray:[], lastTrack:null, camPhi:0, camYaw:VIEW0.yaw, camPitch:0, bend:[0,0], split:[0.5,0.5] };
+let mode = 'intro';   // 'intro', 'run', 'paused' or 'help': the skis move only in 'run', when no card is up
 
 // ---------- pads: one finger each, so two thumbs work at once ----------
 for (const [name, pd] of Object.entries(pads)){
@@ -214,8 +230,15 @@ for (const [name, pd] of Object.entries(pads)){
 }
 // keys: A/D tip the skis, the arrows turn them; both spring back like the pads
 window.addEventListener('keydown', e => {
+  if ((e.key==='Escape' || e.key==='p' || e.key==='P') && (mode==='run' || mode==='paused')){
+    mode==='run' ? pause() : run(); e.preventDefault(); return;
+  }
   if (!overlay.hidden){
-    if (e.key===' ' || e.key==='Enter'){ const ae = document.activeElement; if (!(ae && ae.closest && ae.closest('button, a'))){ $('go').click(); e.preventDefault(); } }
+    if (e.key==='Escape'){ run(); e.preventDefault(); }       // closes the intro and How it works
+    else if (e.key===' ' || e.key==='Enter'){
+      const ae = document.activeElement;
+      if (!(ae && ae.closest && ae.closest('button, a'))){ visibleCard().querySelector('.btn').click(); e.preventDefault(); }
+    }
     return;
   }
   const k = e.key.toLowerCase();
@@ -506,15 +529,44 @@ function setSpeed(k){
 }
 chips.forEach(c => c.onclick = () => setSpeed(c.dataset.k));
 setSpeed(speedKey);
-$('go').onclick = () => { overlay.hidden = true; };
-$('info').onclick = () => { overlay.hidden = false; $('go').focus({preventScroll:true}); };
+
+// ---------- run, pause and the cards ----------
+const introCard = $('card'), pausedCard = $('pausedCard'), pauseBtn = $('pause');
+const visibleCard = () => introCard.hidden ? pausedCard : introCard;
+function showCard(c){
+  introCard.hidden = c !== introCard; pausedCard.hidden = c !== pausedCard;
+  overlay.hidden = false; pauseBtn.style.visibility = 'hidden';
+}
+// let go of every key, finger and view drag, so nothing is still pushing when the skis start again
+function releaseInput(){
+  for (const pd of Object.values(pads)){ pd.key = 0; if (pd.id !== null){ pd.id = null; pd.el.classList.remove('active'); } }
+  if (orbit){ orbit = null; cv.classList.remove('active'); }
+}
+function run(){
+  mode = 'run'; overlay.hidden = true; pauseBtn.style.visibility = 'visible';
+  pads.edge.el.focus({preventScroll:true});
+}
+function pause(){
+  if (mode !== 'run') return;
+  mode = 'paused'; releaseInput();
+  $('pausedNow').textContent = `In ${/^[aeiou]/.test(s.state) ? 'an' : 'a'} ${s.state} at ${Math.round(s.v*3.6)} km/h.`;
+  showCard(pausedCard); $('resume').focus({preventScroll:true});
+}
+function showHelp(){
+  if (mode !== 'intro'){ releaseInput(); mode = 'help'; $('go').textContent = 'Resume'; }
+  showCard(introCard); $('go').focus({preventScroll:true});
+}
+$('go').onclick = run; $('resume').onclick = run;
+$('help').onclick = showHelp; $('info').onclick = showHelp; pauseBtn.onclick = pause;
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+showCard(introCard);
 
 // ---------- loop ----------
 let last = performance.now();
 function frame(now){
   let dt = (now - last)/1000; last = now;
   dt = clamp(dt, 0, 1/30);
-  if (dt > 0) step(dt);
+  if (dt > 0 && mode==='run') step(dt);
   draw(); updateUI();
   requestAnimationFrame(frame);
 }

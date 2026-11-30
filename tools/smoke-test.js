@@ -18,8 +18,9 @@ const http = require('http');
 
 const ROOT = path.resolve(__dirname, '..');
 
-// Games without the house-style Esc/P pause (PLAN.md, Next up 3). Remove a game once it pauses.
-const NO_PAUSE = new Set(['pressure']);
+// Games without the house-style Esc/P pause; every game has one now. Add a game's folder name here
+// only if it deliberately has no pause.
+const NO_PAUSE = new Set([]);
 
 const SETUPS = [
   { name: 'desktop', options: { viewport: { width: 1100, height: 800 } } },

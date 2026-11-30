@@ -233,7 +233,7 @@ function newRun(){
   input.h = 0;
   s = { T, x:0, y:0, v:T.target/3.6, h:0, pitch:T.pitch[0][1], zone:1, hold:0,
         tRun:0, tIn:0, tSlow:0, tFast:0, sumV:0, sumV2:0, stops:0, stopped:false, warned:{},
-        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0, idealSide:1, idealPrevH:0, ideal:null };
+        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0, idealPhase:0, idealPrevH:0, idealTravel:0, idealWant:0, ideal:null, apexDir:null };
   s.hold = holdAngle(s.v, s.pitch);
   const vMax = T.target*FALL_X;
   gauge.style.setProperty('--lo', (T.target-T.band)/vMax*100+'%');
@@ -378,16 +378,19 @@ function stepFall(dt){
 }
 
 // ---------- body (drawn only; the speed physics never reads it) ----------
-// The game's own picture of rotation, not a PSIA measurement: the legs turn the skis while the
-// torso keeps facing down the hill. The torso follows a little of the skis' turn, and once they
-// are more than MAX_SEP from it, it is carried round with them. s.h stays the one ski direction.
-const TORSO_FOLLOW = 0.15;           // share of the skis' turn away from the fall line the torso follows
+// The game's own picture of rotation, not a PSIA measurement: the legs turn the skis while the torso
+// faces ahead, toward the apex of the next turn on the ideal line (s.apexDir, from stepIdeal), so it turns
+// a little with the skis but far less. The skis never turn more than MAX_SEP from it: past that it is
+// carried round with them. With no line (a fall), it eases toward the fall line. s.h stays the one ski direction.
+const TORSO_FOLLOW = 0.15;           // with no line: share of the skis' turn away from the fall line the torso follows
 const MAX_SEP = 55*Math.PI/180;      // most the skis turn from the torso before it has to come round too
 const TORSO_TAU = 0.2, TORSO_RATE = Math.PI;   // s and rad/s: the torso settles smoothly, never whips round
 const PELVIS_SHARE = 0.3;            // the pelvis turns this share of the way from the torso to the skis
+const unwrapNear = (a, ref) => ref + Math.atan2(Math.sin(a - ref), Math.cos(a - ref));
 function stepBody(dt){
   const fall = 2*Math.PI*Math.round(s.torso/(2*Math.PI));   // the fall line nearest the torso, so a full circle unwinds
-  const target = clamp(fall + TORSO_FOLLOW*(s.h - fall), s.h - MAX_SEP, s.h + MAX_SEP);
+  const aim = s.apexDir !== null && s.fallT === 0 ? unwrapNear(s.apexDir, s.torso) : fall + TORSO_FOLLOW*(s.h - fall);
+  const target = clamp(aim, s.h - MAX_SEP, s.h + MAX_SEP);
   const max = TORSO_RATE*dt;
   s.torso += clamp((target - s.torso)*(1 - Math.exp(-dt/TORSO_TAU)), -max, max);
   s.torso = clamp(s.torso, s.h - MAX_SEP, s.h + MAX_SEP);
@@ -395,20 +398,32 @@ function stepBody(dt){
 const pelvisDir = () => s.torso + PELVIS_SHARE*(s.h - s.torso);
 
 // ---------- the ideal line ahead (drawn only; the speed physics never reads it) ----------
-// The game's own line, not a PSIA figure: round linked turns that would hold the trail's target speed
-// from where the skier is now. Every frame it is skied ahead from the skier's position, speed and ski
-// direction with the same physics as step(). The skis sweep at an even rate between ±A in turns
-// IDEAL_W m wide; A is the sweep that keeps the speed over a full turn on the pitch just ahead
-// (idealCal), opened up when faster than the target and closed when slower.
+// The game's own line, not a PSIA figure: round linked turns that would hold the trail's target speed from
+// where the skier is now. On it the skis' direction swings like a sine wave about the fall line,
+// h = mid + A·sin φ, so each turn is round and flows into the next with no corner: the skis cross the fall
+// line at the turn's apex (φ a multiple of π) and are furthest across at the turn's end (φ = ±90°, the edge
+// change). A is the swing that keeps the speed over a full turn on the pitch just ahead (idealCal), opened
+// up when faster than the target and closed when slower; the turns are IDEAL_W m wide. Every frame the line
+// is skied ahead from the skier, with the same speed physics as step(), from the phase that matches the skis
+// now (s.idealPhase, carried frame to frame so the turn keeps its direction). The dashes are laid at fixed
+// places on the snow (every IDEAL_GAP m of the way skied), and when the plan changes they glide to it.
 const IDEAL_W = 9;                       // m, side to side, of one turn
-const IDEAL_KV = 0.1;                    // rad of sweep per m/s off the target speed
+const IDEAL_KV = 0.1;                    // rad of swing per m/s off the target speed
 const IDEAL_KX = 1.5*Math.PI/180;        // rad per m off the middle: the turns lean back toward it
-const IDEAL_AMAX = 130*Math.PI/180;      // the widest sweep: past across the hill, a little up it
-const IDEAL_LOOK = 1;                    // s: the sweep is set for the pitch about this far ahead
+const IDEAL_AMAX = 130*Math.PI/180;      // the widest swing: past across the hill, a little up it
+const IDEAL_LOOK = 1;                    // s: the swing is set for the pitch about this far ahead
 const IDEAL_T = 4.5, IDEAL_DT = 1/30, IDEAL_GAP = 0.8;   // s skied ahead, its time step, m between dashes
+const IDEAL_GLIDE = 0.18;                // s: when the plan changes, the dashes glide to it over about this long
+const APEX_BLEND = Math.PI/3;            // rad of phase: over the last third of the way to an apex the torso's aim moves on to the next
 const TWO_PI = 2*Math.PI;
-// the ski turn rate (rad/s) for a sweep of A in a turn IDEAL_W wide, never faster than the skis can rotate
-const idealRate = (v, A) => Math.min(Math.max(v, 3)/clamp(IDEAL_W/(2*(1 - Math.cos(A))), 2, 40), ROT_RATE*Math.PI/180);
+// ∫₀^π sin(A sin u) du: across one half of the swing the skier moves (v/ω)·this sideways
+function swingWidth(A){
+  let sum = 0; const n = 24;
+  for (let i = 0; i <= n; i++){ const u = Math.PI*i/n; sum += (i === 0 || i === n ? 1 : i % 2 ? 4 : 2)*Math.sin(A*Math.sin(u)); }
+  return sum*Math.PI/(3*n);
+}
+// the rate the swing's phase advances (rad/s) for turns IDEAL_W wide, never faster than the skis can rotate
+const idealOmega = (v, A) => Math.min(Math.max(v, 3)*swingWidth(A)/IDEAL_W, ROT_RATE*Math.PI/180/Math.max(A, 1e-3));
 // one step of g = {x, y, v, h}, turning toward target: the same speed physics as step(); keep the two in step
 function idealStep(T, g, target, pitch, rate, dt){
   const maxd = rate*dt, turn = clamp(target - g.h, -maxd, maxd);
@@ -416,17 +431,19 @@ function idealStep(T, g, target, pitch, rate, dt){
   if (Math.cos(g.h) < 0) g.v *= Math.exp(-T.uphillSkid*Math.abs(turn));
   g.v = Math.max(0, g.v + accel(g.v, g.h, pitch)*dt);
   g.x += g.v*Math.sin(g.h)*dt; g.y += g.v*Math.cos(g.h)*dt;
-  return Math.abs(target - g.h) < 1e-4;    // reached: the turn is finished
 }
-// the sweep that holds the target speed over one full turn (-A to A and back) at this pitch, by bisection
+// the swing that holds the target speed over one full turn cycle at this pitch, by bisection
 const idealCache = {};
 function idealCal(T, pitch){
   const key = T.name + ':' + Math.round(pitch*2);
   if (idealCache[key] !== undefined) return idealCache[key];
-  const gain = A => {                      // speed gained over the turn, m/s
+  const rot = ROT_RATE*Math.PI/180;
+  const gain = A => {                      // speed gained over a cycle that starts and ends at the end of a turn, m/s
     const g = { x:0, y:0, v:T.target/3.6, h:-A };
-    let side = 1, flips = 0, n = 0;
-    while (flips < 2 && n++ < 2000) if (idealStep(T, g, side*A, pitch, idealRate(g.v, A), IDEAL_DT)){ side = -side; flips++; }
+    for (let ph = -Math.PI/2, n = 0; ph < 1.5*Math.PI && n < 4000; n++){
+      ph += idealOmega(g.v, A)*IDEAL_DT;
+      idealStep(T, g, A*Math.sin(ph), pitch, rot, IDEAL_DT);
+    }
     return g.v - T.target/3.6;
   };
   let lo = 2*Math.PI/180, hi = IDEAL_AMAX;
@@ -436,26 +453,63 @@ function idealCal(T, pitch){
   return idealCache[key] = (lo + hi)/2;
 }
 const idealAmp = (T, v, y) => clamp(idealCal(T, pitchAt(T, y + v*IDEAL_LOOK)) + IDEAL_KV*(v - T.target/3.6), 2*Math.PI/180, IDEAL_AMAX);
-// where the ideal line turns next: base is the fall line nearest the skis, so full circles don't unwind
-const idealTarget = (side, A, x, base) => base + side*A - IDEAL_KX*x;
-function stepIdeal(){
-  const T = s.T, base = TWO_PI*Math.round(s.h/TWO_PI);
-  // the next turn goes the other way once the skier finishes this one, or ends it early by turning back
+// the phase of the swing, carried on from the last frame. While the skis point within IDEAL_SLACK of where the
+// swing has them, it keeps its own rhythm (so a skier holding the end of a turn sees the next one begin);
+// otherwise it is pulled toward the phase that puts the skis where they point, at most IDEAL_CATCH rad/s, so
+// the line follows the skier without jumping. Of the two phases that fit the skis, the one turning the same
+// way they are; when they hold still, the nearer one
+const IDEAL_CATCH = 3, IDEAL_SLACK = 5*Math.PI/180;
+function idealPhaseNow(dt, A, mid, omega){
+  const pred = s.idealPhase + omega*dt;
+  if (Math.abs(s.h - (mid + A*Math.sin(pred))) < IDEAL_SLACK) return pred;
+  const u = clamp((s.h - mid)/A, -1, 1), a = Math.asin(u);
+  const near = ph => ph + TWO_PI*Math.round((pred - ph)/TWO_PI);
+  const rising = near(a), falling = near(Math.PI - a);       // rising: the skis turning right (h growing)
+  const rate = dt > 0 ? (s.h - s.idealPrevH)/dt : 0;
+  const fit = Math.abs(rate) > 10*Math.PI/180 ? (rate > 0 ? rising : falling)
+            : Math.abs(rising - pred) <= Math.abs(falling - pred) ? rising : falling;
+  return pred + clamp(fit - pred, -IDEAL_CATCH*dt, IDEAL_CATCH*dt);
+}
+function stepIdeal(dt){
+  const T = s.T, base = TWO_PI*Math.round(s.h/TWO_PI), mid0 = base - IDEAL_KX*s.x;
   let A = idealAmp(T, s.v, s.y);
-  const side0 = s.idealSide, left = side0*(idealTarget(side0, A, s.x, base) - s.h);   // rad of this turn still to go
-  const turningBack = side0*(s.h - s.idealPrevH) < -1e-4 && side0*(s.h - base) > 0.5*A;
-  if (left < 3*Math.PI/180 || turningBack) s.idealSide = -side0;
-  s.idealPrevH = s.h;
-  const g = { x:s.x, y:s.y, v:s.v, h:s.h }, pts = [], lim = TRAIL_W/2 - 0.6;
-  let side = s.idealSide, d = 0, next = 0.95*SKIER_SCALE + 0.3;   // the first dashes start past the drawn ski tips
+  const w0 = idealOmega(s.v, A);
+  s.idealPhase = idealPhaseNow(dt, A, mid0, w0);
+  s.idealPrevH = s.h; s.idealTravel += s.v*dt;
+  s.idealWant = mid0 + A*Math.sin(s.idealPhase + w0*dt);        // where the line turns the skis next (tools/rotary-ideal-check.js)
+  // ski the plan ahead; lay a dash wherever the way skied passes a multiple of IDEAL_GAP on the snow, and note
+  // the first apex (the phase crossing a multiple of π) at least APEX_MIN ahead
+  const g = { x:s.x, y:s.y, v:s.v, h:s.h }, lim = TRAIL_W/2 - 0.6, rot = ROT_RATE*Math.PI/180;
+  const start = 0.95*SKIER_SCALE + 0.3, plan = [];
+  let ph = s.idealPhase, d = 0, nextKey = Math.ceil((s.idealTravel + start)/IDEAL_GAP);
+  const apexes = [];
   for (let t = 0; t < IDEAL_T && g.y < T.len; t += IDEAL_DT){
+    const x0 = g.x, y0 = g.y, h0 = g.h, d0 = d, ph0 = ph;
     A = idealAmp(T, g.v, g.y);
-    if (idealStep(T, g, idealTarget(side, A, g.x, base), pitchAt(T, g.y), idealRate(g.v, A), IDEAL_DT)) side = -side;
+    ph += idealOmega(g.v, A)*IDEAL_DT;
+    idealStep(T, g, base - IDEAL_KX*g.x + A*Math.sin(ph), pitchAt(T, g.y), rot, IDEAL_DT);
     if (Math.abs(g.x) > lim) g.x = Math.sign(g.x)*lim;
     d += g.v*IDEAL_DT;
-    if (d >= next){ pts.push({ x:g.x, y:g.y, h:g.h }); next += IDEAL_GAP; }
+    while (nextKey*IDEAL_GAP - s.idealTravel <= d){            // exact places between steps, not snapped to them
+      const a = nextKey*IDEAL_GAP - s.idealTravel, f = d > d0 ? (a - d0)/(d - d0) : 1;
+      plan.push({ k:nextKey, a, x:x0 + (g.x - x0)*f, y:y0 + (g.y - y0)*f, h:h0 + (g.h - h0)*f });
+      nextKey++;
+    }
+    if (apexes.length < 2 && Math.floor(ph/Math.PI) !== Math.floor(ph0/Math.PI)) apexes.push({ x:g.x, y:g.y, ph:Math.PI*Math.floor(ph/Math.PI) });
   }
-  s.ideal = pts;
+  // glide: a dash already shown moves toward its new place; a new one appears where planned
+  const was = new Map((s.ideal || []).map(p => [p.k, p])), keep = 1 - Math.exp(-dt/IDEAL_GLIDE);
+  s.ideal = plan.map(p => {
+    const q = was.get(p.k); if (!q) return p;
+    return { k:p.k, a:p.a, x:q.x + (p.x - q.x)*keep, y:q.y + (p.y - q.y)*keep, h:q.h + (unwrapNear(p.h, q.h) - q.h)*keep };
+  });
+  const dir = p => Math.atan2(p.x - s.x, p.y - s.y), end = plan[plan.length - 1];
+  if (!apexes.length) s.apexDir = end ? dir(end) : null;    // no apex in reach (a long traverse): look along the line
+  else {
+    const a1 = dir(apexes[0]), a2 = dir(apexes[1] || end || apexes[0]);
+    const w = clamp(1 - (apexes[0].ph - s.idealPhase)/APEX_BLEND, 0, 1), sw = w*w*(3 - 2*w);
+    s.apexDir = a1 + sw*Math.atan2(Math.sin(a2 - a1), Math.cos(a2 - a1));
+  }
 }
 
 // ---------- drawing ----------
@@ -562,13 +616,15 @@ function drawFan(){
   ctx.globalAlpha = .32; seg(-up,-Math.PI/2,C.slow); seg(Math.PI/2,up,C.slow);       // back up the hill: stops you
   ctx.globalAlpha = 1; ctx.strokeStyle = C.good; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
   for (const a of [-h0,h0]){ ctx.beginPath(); ctx.moveTo(Math.sin(a)*R*.5, -Math.cos(a)*R*.5); ctx.lineTo(Math.sin(a)*R, -Math.cos(a)*R); ctx.stroke(); }
+  // dotted: where the torso faces, toward the apex of the next turn (stepBody)
+  const t = s.torso, ts = Math.sin(t), tc = Math.cos(t);
   ctx.strokeStyle = C['ink-soft']; ctx.lineWidth = 1.5; ctx.setLineDash([3,4]);
-  ctx.beginPath(); ctx.moveTo(0,-R*.5); ctx.lineTo(0,-R*1.2); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(ts*R*.5, -tc*R*.5); ctx.lineTo(ts*R*1.2, -tc*R*1.2); ctx.stroke(); ctx.setLineDash([]);
   ctx.restore();
 }
 
-// the skier: the skis and lower legs point where s.h points, the thighs rotate in the hips,
-// the pelvis turns a little and the torso least (stepBody)
+// the skier: the skis and lower legs point where s.h points, the thighs rotate in the hips, the pelvis
+// turns a little and the torso least, facing the next turn's apex (stepBody)
 function drawSkier(){
   const [sx,sy] = toS(s.x, s.y), k = ppm*SKIER_SCALE, falling = s.fallT > 0;
   ctx.save(); ctx.translate(sx,sy);
@@ -598,14 +654,15 @@ function drawSkier(){
   ctx.restore();
 }
 
-// the ideal line ahead: two rows of short dashes, like tracks, fading with distance
+// the ideal line ahead: two rows of short, light dashes, like tracks, fading with the distance ahead
+const IDEAL_ALPHA = 0.45;
 function drawIdeal(){
-  if ((mode!=='run' && mode!=='paused' && mode!=='look') || s.fallT > 0 || !s.ideal) return;
-  const pts = s.ideal, n = pts.length, half = 0.22;
-  ctx.lineCap = 'round'; ctx.lineWidth = Math.max(1.5, ppm*0.1); ctx.strokeStyle = C.good;
-  for (let i = 0; i < n; i++){
-    const p = pts[i], sh = Math.sin(p.h), ch = Math.cos(p.h);
-    ctx.globalAlpha = 0.8*(1 - i/n);
+  if ((mode!=='run' && mode!=='paused' && mode!=='look') || s.fallT > 0 || !s.ideal || !s.ideal.length) return;
+  const pts = s.ideal, far = Math.max(pts[pts.length - 1].a, 1), half = 0.22;
+  ctx.lineCap = 'round'; ctx.lineWidth = Math.max(1.2, ppm*0.08); ctx.strokeStyle = C.good;
+  for (const p of pts){
+    const sh = Math.sin(p.h), ch = Math.cos(p.h);
+    ctx.globalAlpha = IDEAL_ALPHA*clamp(1 - p.a/far, 0, 1);
     for (const side of [-1, 1]){
       const ox = ch*TRACK_OFF*side, oy = -sh*TRACK_OFF*side;
       const [x1, y1] = toS(p.x + ox - sh*half, p.y + oy - ch*half), [x2, y2] = toS(p.x + ox + sh*half, p.y + oy + ch*half);
@@ -726,7 +783,7 @@ function showMenu(){
     <p>This game is about turn shape and speed. Grab the wheel and turn it to turn your legs, and your legs turn the skis. Point the skis down the hill (the fall line) and you speed up. Turn them across the hill and you slow down. Keep turning and they point back up the hill, which stops you. Only near the speed that makes you fall, turning quickly, can you turn a full circle without stopping. Point them down again to go.</p>
     <p class="src">PSIA-AASI Alpine fundamental: “Control the skis' rotation with leg rotation, separate from the upper body.”</p>
     <p class="src">“Consistent speed is created by turn shape.” National Alpine Activities List</p>
-    <p style="font-size:14px;color:var(--ink-soft)">The pitch changes as you go, so one turn shape won’t hold your speed. The green marks around the wheel show the ski direction that holds it right now: inside them you speed up, outside them you slow down. Your skier’s legs turn the skis under a torso that keeps facing down the hill. The dashed green tracks ahead show round turns that would hold your target speed from where you are now. Pause any time (Esc or P) to step back through the last 5 seconds, frame by frame, with labels for what the skis and body are doing.</p>
+    <p style="font-size:14px;color:var(--ink-soft)">The pitch changes as you go, so one turn shape won’t hold your speed. The green marks around the wheel show the ski direction that holds it right now: inside them you speed up, outside them you slow down. The dashed green tracks ahead show round turns that would hold your target speed from where you are now. Your skier’s legs turn the skis while the torso faces ahead, toward the apex of the next turn, where those tracks point straight down the hill; the dotted line in front shows where it faces. Pause any time (Esc or P) to step back through the last 5 seconds, frame by frame, with labels for what the skis and body are doing.</p>
     ${chipsHTML()}
     <div class="best"><b class="target" style="color:var(--ink)">${targetText()}</b><br><span class="bestv">${bestText()}</span></div>
     <button class="btn" id="go">Start run</button>`;
@@ -828,7 +885,8 @@ function explain(c, x){
   const t = Math.round(wrap(c.torso*D)), torso = Math.abs(t) < 3 ? 'down the fall line' : `${Math.abs(t)}° ${t < 0 ? 'left' : 'right'}`;
   const r = x.rate*D, ar = Math.abs(r);
   const legs = ar < 5 ? 'Legs hold the skis’ direction' : `Legs turn the skis ${r < 0 ? 'left' : 'right'} ${ar < 40 ? 'slowly' : ar < 100 ? 'quickly' : 'rapidly'}, ${Math.round(ar)}°/s`;
-  return { skis:`${dir}, ${speed}.`, body:`${legs}; the torso faces ${torso}.` };
+  const atApex = c.apexDir !== null && Math.abs(wrap((c.torso - c.apexDir)*D)) < 10;   // the torso is on its aim (stepBody)
+  return { skis:`${dir}, ${speed}.`, body:`${legs}; the torso faces ${torso}${atApex ? ', toward the next turn’s apex' : ''}.` };
 }
 
 // ---------- study: the last few seconds, frame by frame, with what caused what ----------
@@ -899,8 +957,8 @@ function frame(now){
     if (mode==='run'){ step(dt); if (mode==='done') showDone(); }
     else if (mode==='fall' || mode==='fallen') stepFall(dt);
     if (was==='run' || was==='fall') recordTick(dt, was==='run' && mode==='fall');
+    if (mode==='run') stepIdeal(dt);
     if (mode!=='menu' && mode!=='paused' && mode!=='look') stepBody(dt);
-    if (mode==='run') stepIdeal();
   }
   draw(); drawWheel(); updateUI();
   requestAnimationFrame(frame);

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks Rotary's ideal line: a skier who always steers exactly where the line says, on every trail,
+// Checks Rotary's ideal line: a skier who always turns the skis exactly where the line says (s.idealWant), on every trail,
 // should stay in the trail's speed band. Runs the game's own code from rotary/index.html (trail
 // settings, physics and the ideal-line functions), so re-run it after changing any of them.
 //
@@ -21,7 +21,7 @@ const grab = (from, to) => {
 };
 // the game's top-level consts and functions, made into globals of this file
 const code = [grab('const TRAIL_W', 'const WORDS'), grab('function pitchAt', '// ---------- state'),
-              grab('const IDEAL_W', '// ---------- drawing')].join('\n')
+              grab('// ---------- body', '// ---------- drawing')].join('\n')
   .replace(/^const (\w+) = /gm, 'var $1 = ').replace(/^function (\w+)/gm, 'var $1 = function');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 let s;   // the game's state object, which stepIdeal reads and writes
@@ -30,12 +30,11 @@ eval(code);
 let failed = 0;
 for (const key of Object.keys(TRAILS)) {
   const T = TRAILS[key];
-  s = { T, x: 0, y: 0, v: T.target/3.6, h: 0, idealSide: 1, idealPrevH: 0, ideal: null };
+  s = { T, x: 0, y: 0, v: T.target/3.6, h: 0, idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null };
   let t = 0, tIn = 0, tAll = 0, lo = Infinity, hi = 0, xMin = 0, xMax = 0;
   while (s.y < T.len && t < 300) {
-    stepIdeal();
-    const base = TWO_PI*Math.round(s.h/TWO_PI), A = idealAmp(T, s.v, s.y);
-    idealStep(T, s, idealTarget(s.idealSide, A, s.x, base), pitchAt(T, s.y), idealRate(s.v, A), DT);
+    stepIdeal(DT);                       // s.idealWant: where the line turns the skis next
+    idealStep(T, s, s.idealWant, pitchAt(T, s.y), ROT_RATE*Math.PI/180, DT);
     t += DT;
     if (t > 3) {
       const kmh = s.v*3.6; tAll += DT;

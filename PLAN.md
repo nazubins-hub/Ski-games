@@ -2,7 +2,7 @@
 _Last audited: 2026-11-30 by weekly-project-audit_
 
 ## Snapshot
-Five small browser games, one per PSIA Alpine fundamental, each a single `index.html`, published with GitHub Pages from this public repo. All five load and play without errors; the last week polished the Edging and Magnitude of Pressure views. A browser smoke test (`tools/smoke-test.js`) now checks every game in one command. What matters most now: close the Rotary gap (the leg rotation its menu quotes isn't shown), then pick the next teaching gap with Nicholas.
+Five small browser games, one per PSIA Alpine fundamental, each a single `index.html`, published with GitHub Pages from this public repo. All five load and play without errors; the last week polished the Edging and Magnitude of Pressure views. A browser smoke test (`tools/smoke-test.js`) checks every game in one command, and Rotary now shows its fundamental (the legs turning the skis under a stable torso, in a "From above" panel). What matters most now: Nicholas picks the next teaching gap (Open decision 1); meanwhile give Magnitude of Pressure its pause.
 
 ## How to run
 - No install, no build, no dependencies. From the repo root: `python3 -m http.server 8000`, then open http://localhost:8000/ (opening the `.html` files directly also works).
@@ -10,8 +10,7 @@ Five small browser games, one per PSIA Alpine fundamental, each a single `index.
 - Deploy: push to `main`; GitHub Pages serves the repo root as-is (`.nojekyll`). The Pages source branch couldn't be checked from the cloud session; assumed `main`.
 
 ## Next up (max 5, in order)
-1. **Rotary: show the legs turning the skis under a stable torso.** Why: the menu quotes "Control the skis' rotation with leg rotation, separate from the upper body." but the game only shows ski direction vs speed (context §3 Rotary review; README says "isn't modeled yet"). | Files: `rotary/index.html`, Rotary row in `README.md`, Rotary card in `index.html` if its text changes. | Done when: during a run the skier is drawn with legs and skis following the physics' own ski direction while the torso stays closer to the fall line and turns much less than the skis (Indicator of Integration 6); speed physics is unchanged; the README note is updated; new copy follows `psia-core.md` §4.3, and any new PSIA wording is flagged for Nicholas; the smoke test passes.
-2. **Magnitude of Pressure: house-style pause.** Why: the only game without Esc/P pause and auto-pause when the tab is hidden (context §2). | Files: `pressure/index.html`, and remove `'pressure'` from `NO_PAUSE` in `tools/smoke-test.js`. | Done when: Esc or P freezes the skis and shows a paused state (the `#overlay` the smoke test reads), Esc also closes the `?` help card, switching tabs pauses, and the smoke test passes with `NO_PAUSE` empty. If Nicholas prefers the sandbox never pauses, leave the exception and record it in the context file instead (Open decision 4).
+1. **Magnitude of Pressure: house-style pause.** Why: the only game without Esc/P pause and auto-pause when the tab is hidden (context §2). | Files: `pressure/index.html`, and remove `'pressure'` from `NO_PAUSE` in `tools/smoke-test.js`. | Done when: Esc or P freezes the skis and shows a paused state (the `#overlay` the smoke test reads), Esc also closes the `?` help card, switching tabs pauses, and the smoke test passes with `NO_PAUSE` empty. If Nicholas prefers the sandbox never pauses, leave the exception and record it in the context file instead (Open decision 4).
 
 ## Open decisions
 1. **Which teaching gap next** (context §4: turn phases, integration, movement analysis). Options: *Phase call* (tap when each phase starts on a replay; small, and it builds the one shared phase function that `psia-core.md` §6 requires) · *MA eye* (build a movement-analysis statement from cards; largest, needs replays and the phase function) · *Integration checks* in Magnitude of Pressure (needs a legs-and-torso body the sandbox doesn't have). **Recommend Phase call**, reusing Edging's turn data, because the other two depend on what it builds.
@@ -20,16 +19,18 @@ Five small browser games, one per PSIA Alpine fundamental, each a single `index.
 4. **Corrections for the originals of `claude-context/web-learning-games.md`** (can't be edited here; Nicholas edits and re-syncs). **Recommend applying all:**
    - §2 Spelling: player copy is now American (*center*, *centered*); British survives only in code names (`centred` is also a saved-score field).
    - §2 Storage: keys use camelCase ids (`edgeRate`, `foreAft`, `skiToSki`, `rotary`), not folder names; Magnitude of Pressure stores `pressure.speed`.
-   - §2 Controls: Magnitude of Pressure uses A/D (Edge) and arrows (Rotate), Slow/Medium/Fast chips instead of trails, a `?` help card, and no pause (see Next up 3).
+   - §2 Controls: Magnitude of Pressure uses A/D (Edge) and arrows (Rotate), Slow/Medium/Fast chips instead of trails, a `?` help card, and no pause (see Next up 1).
+   - §3 Rotary: the review's opportunity is done: a "From above" panel draws the legs turning the skis under a torso that keeps facing down the hill, and the menu says the wheel turns the legs, which turn the skis. The torso follows the game's own rule (Open decision 5); the player doesn't control it.
    - §3 Fore/Aft: the stance label is now *lower leg ∥ spine*, not *shin ∥ trunk*.
    - §3 Ski-to-Ski: the early-timing review item is resolved (labelled as the game's target).
    - §3 Edging: re-read 2026-11-30; a Balance panel shows both skis from behind, tipped to the edge angle.
    - §7: `scripts/sync-context.sh` isn't in this repo. If it also writes `CLAUDE.md`, add this audit's top line ("Start every session by reading PLAN.md…") to the original, or the next sync drops it.
+5. **Rotary's torso: a picture, or something the player does?** Now the torso follows a fixed rule (`stepBody` in `rotary/index.html`, game engineering, not PSIA): it follows 15% of the skis' turn from the fall line, and once the skis are 55° from it, it's carried round with them. Nothing scores or comments on it. Options: keep it as a picture · add feedback when the torso has to come round with the skis (worded body → skis, `psia-core.md` §4.3) · a second control for the torso. Also check the 15% / 55° numbers look right to an instructor. **Recommend keeping it as a picture** until the Integration checks idea is decided (Open decision 1), since a torso control there would cover it.
 
 ## Known issues
 - `tools/smoke-test.js` doesn't cover: auto-pause on a hidden tab, reaching the Fell and Run complete cards, saving a best score, or how anything looks (use `--shots` and look).
-- `rotary/index.html`: models turn shape and speed only; the quoted fundamental (leg rotation separate from the upper body) isn't shown. Next up 1.
-- `pressure/index.html`: no Esc/P pause, no auto-pause on `visibilitychange`; the smoke test skips its pause check (`NO_PAUSE`). Next up 2.
+- `rotary/index.html`: the torso in the "From above" panel follows a fixed rule, not the player; nothing scores it (Open decision 5). On a very short view (slope canvas under about 116 px tall) the panel is hidden.
+- `pressure/index.html`: no Esc/P pause, no auto-pause on `visibilitychange`; the smoke test skips its pause check (`NO_PAUSE`). Next up 1.
 - `fore-aft/index.html`: the control is labelled hips, but the fundamental is about the Center of Mass over the base of support; keep feedback about the CM. *Nose press* / *Tail press* are freestyle game terms, never present them as PSIA.
 - `edge-rate/index.html`: the Balance panel sits over the top right of the course; on Blue and Black, right-hand gates pass under its see-through background (intended, commit ef3ecb7). Worth a look on small phones.
 - Cloud sessions can't reach Nicholas's source library (`~/Documents/Ski-Instruction/`): any PSIA wording beyond `psia-core.md` must be flagged for him, not shipped.
@@ -42,11 +43,12 @@ Five small browser games, one per PSIA Alpine fundamental, each a single `index.
 - `tools/`: developer scripts, not games (no `index.html`). The smoke test finds games as top-level folders with an `index.html`, and relies on each game having `#overlay` (hidden while running), at least one `role="slider"` control with a live `aria-valuenow`, Enter to start, Esc to pause, and arrow keys. Keep those in new games. Run it before every commit.
 - `localStorage`: `<id>.trail` and `<id>.best.<trail>` with ids `edgeRate`, `rotary`, `foreAft`, `skiToSki`; plus `pressure.speed`. Every access in try/catch. Don't rename keys or the stored fields (e.g. Fore/Aft's `{centred}`): saved bests would be lost.
 - Player copy: American spelling; PSIA quotes verbatim in double quotes; each menu quotes its fundamental on a line labelled "PSIA-AASI Alpine fundamental". Feedback: body movement as cause, ski action as effect, a DIRT word, no grades in words (`psia-core.md` §4.3, §9).
-- Visuals are drawn from the same state the physics uses (e.g. Edging's Balance panel draws `s.edge` and `s.bal`); the UI never just asserts an effect.
+- Visuals are drawn from the same state the physics uses (e.g. Edging's Balance panel draws `s.edge` and `s.bal`); the UI never just asserts an effect. Rotary's `s.torso` is the exception: drawing-only state from `stepBody`, which the speed physics never reads; `s.h` stays the one ski direction.
 - No game names turn phases yet. The first that does puts the phase convention in one function (`psia-core.md` §6).
 - Commits: `<Game>: <plain sentence of what changed>`, with a body saying why; one game per commit where possible.
 
 ## Recent changes (last 4 weeks)
+- 2026-11-30: Rotary: a "From above" panel (top right) shows the legs turning the skis under a torso that keeps facing down the hill, with *legs turned N°*; the slope skier's shoulders turn less than its skis; the menu says the wheel turns the legs. Speed physics unchanged (`accel`, `step`, `stepFall` untouched). Simulated: in ±40° linked turns the torso moves ±6°; full circles unwind smoothly. (Was Next up 1.)
 - 2026-11-30: Added `tools/smoke-test.js` (was Next up 1). Checked against 13 deliberate faults (script error, unguarded storage, no dark theme, sideways scroll, outside script, Enter, Esc, arrows, mouse and touch drags, a missing README row): each caught, only in the setups it affects. Three clean runs in a row pass.
 - 2026-11-30: Edging: a Balance panel of both skis seen from behind, tipped to the edge angle, replaces the balance bar (ef3ecb7).
 - 2026-11-30: Magnitude of Pressure: the view starts from behind the skis, tighter camera follow, horizon in the start view (66ea6c7, 6601801).

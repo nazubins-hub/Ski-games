@@ -19,6 +19,10 @@ lists them all.
 To add a game: create a folder, put the game in it as `index.html`, and add a
 card for it to `index.html` and a row to the table above.
 
+To check every game in a browser (desktop, dark phone with touch, storage
+blocked), run `node tools/smoke-test.js`. It needs Playwright's Chromium:
+`npm install --no-save playwright && npx playwright install chromium`.
+
 Game text follows the PSIA-AASI language and rules in `claude-context/`
 (loaded through `CLAUDE.md`). Those files are copies; changes go to the
 originals, not here.

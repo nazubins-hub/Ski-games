@@ -36,13 +36,11 @@
 html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px);}
 body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Barlow,"Helvetica Neue",Arial,sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .app{position:relative;height:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column}
-.hud{display:grid;grid-template-columns:auto auto auto 1fr auto;gap:16px;align-items:end;padding:10px 16px 8px}
-.pause{align-self:center;width:36px;height:36px;padding:0;display:grid;place-items:center;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.hud{display:grid;grid-template-columns:auto auto auto 1fr;gap:16px;align-items:end;padding:10px 16px 8px}
+.pause{align-self:center;justify-self:end;width:36px;height:36px;padding:0;display:grid;place-items:center;border-radius:8px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 .pause:focus-visible{outline:3px solid var(--ink-soft);outline-offset:1px}
 .stat .k,.k{display:block;font-size:12px;color:var(--ink-soft);letter-spacing:.02em}
 .stat .v{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:700;font-size:26px;line-height:1;font-variant-numeric:tabular-nums}
-.balance .bar{height:10px;border-radius:5px;background:var(--snow-shade);overflow:hidden;margin-top:6px}
-.balance .bar i{display:block;height:100%;width:100%;background:var(--good);transition:background-color .2s}
 .stage{position:relative;flex:1;min-height:0}
 #slope{position:absolute;inset:0;width:100%;height:100%;display:block}
 .overlay{position:absolute;inset:0;z-index:2;display:flex;padding:20px;background:var(--scrim);overflow-y:auto}
@@ -84,7 +82,6 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
 .thumb::after{content:"";position:absolute;left:50%;top:14px;bottom:14px;width:4px;margin-left:-2px;border-radius:2px;background:var(--ink)}
 .slider-labels{display:flex;justify-content:space-between;font-size:15px;color:var(--ink-soft);padding:0 4px}
 #edgeVal{font-size:17px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
-@media (prefers-reduced-motion: reduce){.balance .bar i{transition:none}}
 </style>
 </head>
 <body>
@@ -93,12 +90,11 @@ body{height:100%;margin:0;background:var(--snow);color:var(--ink);font-family:Ba
     <div class="stat"><span class="k">Gates</span><span class="v" id="gates">0/25</span></div>
     <div class="stat"><span class="k">Progressive</span><span class="v" id="smooth">–</span></div>
     <div class="stat"><span class="k">Speed</span><span class="v" id="speed">0</span></div>
-    <div class="balance"><span class="k">Balance</span><div class="bar"><i id="balFill"></i></div></div>
     <button class="pause" id="pause" aria-label="Pause"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><rect x="1" y="1" width="4" height="14" rx="1" fill="currentColor"/><rect x="9" y="1" width="4" height="14" rx="1" fill="currentColor"/></svg></button>
   </header>
 
   <div class="stage" id="stage">
-    <canvas id="slope" aria-label="Ski slope with skier, gates and tracks"></canvas>
+    <canvas id="slope" aria-label="Ski slope with skier, gates and tracks, and a rear view of the skis showing the edge angle and the balance left"></canvas>
   </div>
 
   <section class="controls">
@@ -410,13 +406,58 @@ function draw(){
   ctx.globalAlpha = 1;
 
   drawSkier();
+  drawRear();
 
   if (s.flash){
     ctx.globalAlpha = Math.min(1, s.flash.t*2);
     ctx.font = '700 22px "Barlow Condensed", sans-serif'; ctx.textAlign = 'center';
-    ctx.fillStyle = s.flash.c; ctx.fillText(s.flash.text, W/2, 34);
+    ctx.fillStyle = s.flash.c; ctx.fillText(s.flash.text, (W - rearBox().w - 16)/2, 34);   // centred in the space left of the rear view
     ctx.globalAlpha = 1;
   }
+}
+
+// the balance, shown as the skis from behind: tipped to the edge angle the slider sets, coloured by the balance
+// left (green, amber, red, as the bar was), with a line under them that shortens as it drains
+const rearBox = () => {
+  const w = Math.round(clamp(Math.min(W, H*1.05)*0.30, Math.min(92, H*0.62), 136));
+  return { x: W - w - 8, y: 8, w, h: Math.round(w*0.76) };
+};
+function drawRear(){
+  const B = rearBox(), bal = clamp(s.bal, 0, 100);
+  const col = bal > 60 ? C.good : bal > 30 ? C.warn : C.bad;
+  ctx.save();
+  // the background is see-through, so a gate coming into view behind the panel still shows
+  ctx.globalAlpha = .55; ctx.fillStyle = C.panel; roundRect(B.x, B.y, B.w, B.h, 8); ctx.fill(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = C.line; ctx.lineWidth = 1; roundRect(B.x+.5, B.y+.5, B.w-1, B.h-1, 8); ctx.stroke();
+  ctx.font = '600 11px Barlow, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = C['ink-soft'];
+  if (B.w >= 80) ctx.fillText('Balance', B.x+8, B.y+15);   // a short view's small panel has no room above the boots
+
+  // the snow, seen edge on
+  const yG = B.y + B.h - 19, x0 = B.x + 10, x1 = B.x + B.w - 10;
+  ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x0, yG + 1); ctx.lineTo(x1, yG + 1); ctx.stroke();
+
+  // each ski turns about the edge it stands on: its right edge for "Edge right", so its left side lifts
+  const a = s.edge*Math.PI/180, sw = 0.23*B.w, th = Math.max(3, 0.05*B.w), bw = 0.13*B.w, bh = 0.19*B.w;
+  for (const side of [-1, 1]){
+    const cx = B.x + B.w/2 + side*0.19*B.w;   // close enough that 55° of tilt stays inside the panel
+    const piv = a >= 0 ? 1 : -1;                 // which edge is on the snow
+    ctx.save(); ctx.translate(cx + piv*sw/2, yG); ctx.rotate(a);
+    const left = piv > 0 ? -sw : 0;              // the ski, from the pivot edge across
+    ctx.fillStyle = col; ctx.strokeStyle = C.ink; ctx.lineWidth = 1;
+    roundRect(left, -th, sw, th, Math.min(2, th/2)); ctx.fill(); ctx.stroke();
+    const bx = left + sw/2;                      // the boot, centred on the ski
+    ctx.fillStyle = C.ink; ctx.beginPath();
+    ctx.moveTo(bx - bw/2, -th); ctx.lineTo(bx + bw/2, -th); ctx.lineTo(bx + bw*0.38, -th - bh); ctx.lineTo(bx - bw*0.38, -th - bh); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // the balance left
+  const yL = B.y + B.h - 8;
+  ctx.lineWidth = 4; ctx.strokeStyle = C.line;
+  ctx.beginPath(); ctx.moveTo(x0, yL); ctx.lineTo(x1, yL); ctx.stroke();
+  if (bal > 0){ ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x0, yL); ctx.lineTo(x0 + (x1 - x0)*bal/100, yL); ctx.stroke(); }
+  ctx.restore();
 }
 
 function drawSkier(){
@@ -448,8 +489,6 @@ function updateUI(){
   $('gates').textContent = s.passed + '/' + GATE_COUNT;
   $('smooth').textContent = s.tRun > 0.5 ? Math.round(s.tProg/s.tRun*100)+'%' : '–';
   $('speed').textContent = Math.round(s.v*3.6);
-  const bf = $('balFill'); bf.style.width = Math.max(0,s.bal)+'%';
-  bf.style.backgroundColor = s.bal > 60 ? C.good : s.bal > 30 ? C.warn : C.bad;
   const r = Math.abs(s.rate);
   $('needle').style.left = Math.min(100, r/(T.t2*1.25)*100)+'%';
   const z = r < 4 ? -1 : (s.zone ?? 0);
@@ -498,7 +537,7 @@ function showMenu(){
     <p>Drag the slider to tip your skis on edge and link turns through the gates. Tip and flatten the skis progressively. Tip or flatten abruptly and you’ll fall.</p>
     <p class="src">PSIA-AASI Alpine fundamental: “Control edge angles through a combination of inclination and angulation.”</p>
     <p class="src">“Rate is the speed at which movement occurs.” Alpine Technical Manual, Ch. 6</p>
-    <p style="font-size:14px;color:var(--ink-soft)">Your tracks and the rate bar show your rate: green is progressive, amber is quick, red is abrupt.</p>
+    <p style="font-size:14px;color:var(--ink-soft)">Your tracks and the rate bar show your rate: green is progressive, amber is quick, red is abrupt. The skis in the corner tip as you edge and turn amber, then red, as balance runs low.</p>
     ${chipsHTML()}
     <div class="best">${bestText()}</div>
     <button class="btn" id="go">Start run</button>`;

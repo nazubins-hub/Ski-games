@@ -5,32 +5,17 @@
 //
 //   node tools/rotary-ideal-check.js
 // Exit code: 0 every trail at or above MIN_IN_BAND, 1 one below it, 2 the code couldn't be loaded.
-// (Not strict mode: the eval below has to add the game's declarations to this file's scope.)
+'use strict';
 
-const fs = require('fs');
-const path = require('path');
+require('./rotary-sim.js')();   // the game's code, as globals
 
 const MIN_IN_BAND = 95;   // % of the run (after the first 3 s) the follower must spend in the speed band
 const DT = 1/60;
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'rotary', 'index.html'), 'utf8');
-const grab = (from, to) => {
-  const a = src.indexOf(from), b = src.indexOf(to, a);
-  if (a < 0 || b < 0) { console.error(`Couldn't find "${from}" … "${to}" in rotary/index.html`); process.exit(2); }
-  return src.slice(a, b);
-};
-// the game's top-level consts and functions, made into globals of this file
-const code = [grab('const TRAIL_W', 'const WORDS'), grab('function pitchAt', '// ---------- state'),
-              grab('// ---------- body', '// ---------- drawing')].join('\n')
-  .replace(/^const (\w+) = /gm, 'var $1 = ').replace(/^function (\w+)/gm, 'var $1 = function');
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-let s;   // the game's state object, which stepIdeal reads and writes
-eval(code);
-
 let failed = 0;
 for (const key of Object.keys(TRAILS)) {
   const T = TRAILS[key];
-  s = { T, x: 0, y: 0, v: T.target/3.6, h: 0, idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null };
+  globalThis.s = { T, x: 0, y: 0, v: T.target/3.6, h: 0, idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexAhead: null };
   let t = 0, tIn = 0, tAll = 0, lo = Infinity, hi = 0, xMin = 0, xMax = 0;
   while (s.y < T.len && t < 300) {
     stepIdeal(DT);                       // s.idealWant: where the line turns the skis next

@@ -184,7 +184,8 @@ async function checkGame(pg, setup, game, problems) {
       if (await studyTime() !== 'now') problems.push('pausing does not open the study panel at "now"');
       else {
         await pg.keyboard.press('ArrowLeft');
-        await pg.waitForTimeout(80);
+        // up to a second for the frame to change (80 ms was too short on a busy machine)
+        await pg.waitForFunction(() => { const t = document.getElementById('stTime'); return !!t && /^−/.test(t.textContent); }, null, { timeout: 1000 }).catch(() => {});
         if (!/^−/.test(await studyTime() || '')) problems.push("← doesn't step back a frame while paused");
       }
     }

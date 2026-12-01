@@ -65,15 +65,17 @@
 // the skis can turn in one (ROT_RATE), however the band and MAX_SEP carry it; and with the skis held still
 // (after circles, back to the fall line or across the hill; turned at 45, 90 or 150°/s to 1-80° past straight
 // up the hill, or on round to 80° from the next fall line; in a traverse held at 30-120°; after an arrow key is
-// let go; a turn at 90 or 150°/s pulled back 0.25-5° as it stops, as a hand correcting an overshoot does), at 30,
-// 60 and 120 frames a second and with uneven frame times, it must never turn back against the skis' last turn
-// faster than 35°/s (after a pull-back it eases back into the turn it was following through: that doesn't
-// count), never faster than TORSO_RATE at all, never speed up faster than 450°/s² (TORSO_EASE), only settle (at
-// most 40°/s once they have been still for 0.3 s), after a pull-back pause at most 0.45 s before it moves on,
-// turned past straight up the hill move at most 16° in all (it eases back to MAX_SEP from the skis, the soft
-// zone SEP_SOFT opening once they stop), and in a held traverse end up within 10° of where it aims; turned past
-// straight up the hill at 90°/s or faster, where it always eases back once they stop (at 45°/s it often has
-// nothing to ease back), it must ease back, after holding 0.1-0.45 s (while their turn lingers, SKIS_TAU).
+// let go; a turn at 90 or 150°/s pulled back 0.25-5° as it stops, as a hand correcting an overshoot does; a turn
+// of 40° at 150°/s whose skis then creep back at 2.5-4°/s for a frame or two as they settle), at 30, 60 and 120
+// frames a second and with uneven frame times, it must never turn back against the skis' last turn faster than
+// 35°/s (after a pull-back or a creep it eases back into the turn it was following through: that doesn't
+// count), through a creep hold at least 0.1 s before turning against the turn, never turn faster than TORSO_RATE
+// at all, never speed up faster than 450°/s² (TORSO_EASE), only settle (at most 40°/s once they have been still
+// for 0.3 s), after a pull-back pause at most 0.45 s before it moves on, turned past straight up the hill move at
+// most 16° in all (it eases back to MAX_SEP from the skis, the soft zone SEP_SOFT opening once they stop), and in
+// a held traverse end up within 10° of where it aims; turned past straight up the hill at 90°/s or faster, where
+// it always eases back once they stop (at 45°/s it often has nothing to ease back), it must ease back, after
+// holding 0.1-0.45 s (while their turn lingers, SKIS_TAU).
 //
 // At an even 30 frames a second the skis turn 5° a frame and the line's per-frame limits don't hold (PLAN.md,
 // Known issues).
@@ -328,7 +330,7 @@ for (const hz of [60, 120]) for (const key of Object.keys(TRAILS)) {   // full c
 }
 for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS)) {   // skis held still
   const T = TRAILS[key];
-  let travel = 0, settle = 0, fastest = 0, back = 0, gap = 0, holdMin = Infinity, holdMax = 0, never = 0, ease = 0, stall = 0;
+  let travel = 0, settle = 0, fastest = 0, back = 0, gap = 0, holdMin = Infinity, holdMax = 0, never = 0, ease = 0, stall = 0, creepHold = Infinity;
   // [where the wheel goes (null: it stays), whether the torso should stay where it is, a held traverse,
   //  { eases: it must ease back, nudge: the skis are pulled back as they stop }]
   const cases = [];
@@ -347,6 +349,15 @@ for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS))
       cases.push([(t, wheel, DT) => { if (t < 2) return s.idealWant;
         if (opt.at === null && Math.abs(wheel - way*35*R) < 1e-9) opt.at = t;
         return opt.at === null ? s.h + clamp(way*35*R - s.h, -rate*R*DT, rate*R*DT) : way*(35 - c)*R; }, false, false, opt]);
+    }
+    // a quick 40° turn (150°/s), the skis then creeping back at c°/s for n frames as they settle (moving, but too
+    // slowly and briefly to count as a reversal)
+    for (const [c, n] of [[3, 1], [4, 1], [2.5, 2]]) {
+      const opt = { creep: true, at: null, way }; let k = 0, to = null;
+      cases.push([(t, wheel, DT) => { if (t < 2) return s.idealWant;
+        if (to === null) to = s.h + way*40*R;
+        if (opt.at === null) { if (Math.abs(wheel - to) < 1e-9) opt.at = t; else return s.h + clamp(to - s.h, -150*R*DT, 150*R*DT); }
+        return k++ < n ? wheel - way*c*R*DT : null; }, false, false, opt]);
     }
   }
   for (const [aim, stays, traverse, opt = {}] of cases) {
@@ -371,14 +382,16 @@ for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS))
         moved += Math.abs(s.torso - t0)*D; fastest = Math.max(fastest, rate);
         ease = Math.max(ease, (rate - prevRate)/DT);   // speeding up with the skis still
         if (still >= LIMITS.settleAfter) settle = Math.max(settle, rate);
-        if (!opt.nudge && (s.torso - t0)*lastWay < 0) back = Math.max(back, rate);   // back against the skis' last turn
+        if (!opt.nudge && !opt.creep && (s.torso - t0)*lastWay < 0) back = Math.max(back, rate);   // back against the skis' last turn
         if (stays && held === null && (s.torso - t0)*lastWay < -1e-6) held = still - DT;   // how long it held before easing back
+        if (opt.creep && held === null && t > opt.at && (s.torso - t0)*opt.way < -1e-6) held = t - DT - opt.at;   // held through the creep
         // after the pull-back, a pause (under 3°/s) starting within 0.1 s, then on again (later pauses follow the aim)
         if (pulled !== null && pause !== false) { if (rate < 3) { if (pause === null) pause = t - pulled < 0.1 + 1e-9 ? DT : false; else pause += DT; }
           else if (pause !== null) { stall = Math.max(stall, pause); pause = false; } }
       }
       prevRate = rate;
     }
+    if (opt.creep && held !== null) creepHold = Math.min(creepHold, held);
     if (stays) { travel = Math.max(travel, moved); if (held !== null) { holdMin = Math.min(holdMin, held); holdMax = Math.max(holdMax, held); } else if (opt.eases) never++; }
     if (traverse && still > 3 && s.apexDir !== null) {   // held still for 3 s or more: it has settled where it aims
       const F = 2*Math.PI*Math.round(s.h/(2*Math.PI)), rel = s.h - F;
@@ -388,7 +401,7 @@ for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS))
   }
   const rate = TORSO_RATE*D + 0.5;
   row(travel <= LIMITS.stillTravel && settle <= LIMITS.settleRate && back <= LIMITS.backRate && fastest <= rate && gap <= LIMITS.settleGap &&
-      holdMin >= LIMITS.hold[0] - 1e-9 && holdMax <= LIMITS.hold[1] && !never && ease <= LIMITS.ease && stall <= LIMITS.stall + 1e-9,
-    `${hz === 'uneven' ? 'uneven' : hz + ' Hz'} ${T.name.padEnd(5)} skis held still (after circles, past straight uphill, in a traverse, after an arrow key, after a pull-back): back against their last turn at most ${back.toFixed(1)}°/s (≤ ${LIMITS.backRate}); once still for ${LIMITS.settleAfter} s at most ${settle.toFixed(1)}°/s (≤ ${LIMITS.settleRate}); at most ${Math.round(fastest)}°/s at all (≤ ${Math.round(rate)}); speeds up at most ${Math.round(ease)}°/s² (≤ ${LIMITS.ease}); after a pull-back pauses at most ${stall.toFixed(2)} s (≤ ${LIMITS.stall}); turned past straight uphill at 45-150°/s, at most ${travel.toFixed(1)}° in all (≤ ${LIMITS.stillTravel}), holding ${holdMin.toFixed(2)}-${holdMax.toFixed(2)} s before it eases back (${LIMITS.hold.join('-')}), ${never} of those at 90°/s or faster never easing back (0); a held traverse settles within ${gap.toFixed(1)}° of its aim (≤ ${LIMITS.settleGap})`);
+      holdMin >= LIMITS.hold[0] - 1e-9 && holdMax <= LIMITS.hold[1] && !never && ease <= LIMITS.ease && stall <= LIMITS.stall + 1e-9 && creepHold >= LIMITS.hold[0] - 1e-9,
+    `${hz === 'uneven' ? 'uneven' : hz + ' Hz'} ${T.name.padEnd(5)} skis held still (after circles, past straight uphill, in a traverse, after an arrow key, after a pull-back): back against their last turn at most ${back.toFixed(1)}°/s (≤ ${LIMITS.backRate}); once still for ${LIMITS.settleAfter} s at most ${settle.toFixed(1)}°/s (≤ ${LIMITS.settleRate}); at most ${Math.round(fastest)}°/s at all (≤ ${Math.round(rate)}); speeds up at most ${Math.round(ease)}°/s² (≤ ${LIMITS.ease}); after a pull-back pauses at most ${stall.toFixed(2)} s (≤ ${LIMITS.stall}); through a creep of the skis holds at least ${creepHold === Infinity ? 'the whole run' : creepHold.toFixed(2) + ' s'} (≥ ${LIMITS.hold[0]}); turned past straight uphill at 45-150°/s, at most ${travel.toFixed(1)}° in all (≤ ${LIMITS.stillTravel}), holding ${holdMin.toFixed(2)}-${holdMax.toFixed(2)} s before it eases back (${LIMITS.hold.join('-')}), ${never} of those at 90°/s or faster never easing back (0); a held traverse settles within ${gap.toFixed(1)}° of its aim (≤ ${LIMITS.settleGap})`);
 }
 process.exit(failed ? 1 : 0);

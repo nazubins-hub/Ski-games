@@ -233,7 +233,7 @@ function newRun(){
   input.h = 0;
   s = { T, x:0, y:0, v:T.target/3.6, h:0, pitch:T.pitch[0][1], zone:1, hold:0,
         tRun:0, tIn:0, tSlow:0, tFast:0, sumV:0, sumV2:0, stops:0, stopped:false, warned:{},
-        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0, idealPhase:0, idealPrevH:0, idealTravel:0, idealWant:0, ideal:null, apexDir:null, apexFrom:null, apexAhead:null, apexAt:null, skisWas:null, torsoRate:0, skisRate:0, skisWay:0, skisPaused:0, bodyF:null };
+        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0, idealPhase:0, idealPrevH:0, idealTravel:0, idealWant:0, ideal:null, apexDir:null, apexFrom:null, apexAhead:null, apexAt:null, skisWas:null, torsoRate:0, skisRate:0, skisWay:0, skisOnR:0, skisOnL:0, bodyF:null };
   s.hold = holdAngle(s.v, s.pitch);
   const vMax = T.target*FALL_X;
   gauge.style.setProperty('--lo', (T.target-T.band)/vMax*100+'%');
@@ -384,20 +384,20 @@ function stepFall(dt){
 // plan, and the skier may be making turns of their own. So as the skis cross the fall line the torso faces down
 // it with them; as they turn on across the hill it turns after them, less far, toward the next apex, and
 // through the finish and the edge change it faces further down the hill than the skis. With the skis running
-// straight it faces straight down; while the legs turn the skis it never turns the other way.
-// On its own it turns at most TORSO_SETTLE faster than the skis have just been turning, and never over
-// TORSO_RATE (under the skis' own limit): with the skis held still it only settles, slowly, toward the next apex
-// as the skier moves on, or back between the skis and the fall line after a circle. Turned on past straight up
-// the hill, the skis keep the fall line they came from, so the torso stays on its side. The skis carry it only
-// as far as they turned: while they point down the hill it never lags more than a few degrees past them or past
+// straight it faces straight down; while the legs turn the skis, and for a moment after they stop (while their
+// turn lingers), it never turns the other way. On its own it turns at most TORSO_SETTLE faster than the skis
+// have just been turning, never over TORSO_RATE (under the skis' own limit), and against their turn at most
+// TORSO_SETTLE: with the skis held still it only settles, slowly, toward the next apex as the skier moves on, or
+// back between the skis and the fall line after a circle. Turned on past straight up the hill, the skis keep the
+// fall line they came from, so the torso stays on its side. The skis carry it only as far as they turned, their
+// way: while they point down the hill it never lags more than a few degrees past them or past
 // the fall line (TORSO_SLACK, TORSO_ROUND), and it never lags more than MAX_SEP behind them (in a full circle).
 // With no line just now, it turns a little way with the skis (TORSO_FOLLOW); in a fall it eases toward the fall
 // line. s.h stays the one ski direction.
 const TORSO_FOLLOW = 0.15;           // with no line (none just now, or a fall): share of the skis' turn away from the fall line it follows
 const TORSO_SHARE = 0.7;             // with the line: the most of the skis' turn away from the fall line the torso turns
 const TORSO_STILL = 2*Math.PI/180;   // rad/s: skis turning slower than this count as held still
-const SKIS_PAUSE = 0.1;              // s: a pause in the skis' turn up to this long still counts as turning the same way
-const SKIS_TAU = 0.08;               // s: how quickly s.skisRate, the skis' turning speed of the last moment, follows them
+const SKIS_TAU = 0.08;               // s: how quickly the skis' turning speed of the last moment (s.skisRate, s.skisOnR/L) follows them
 const TORSO_SETTLE = 30*Math.PI/180; // rad/s: the fastest the torso turns on its own, beyond the skis' own turning speed
 const TORSO_SLACK = 2*Math.PI/180;   // the most the torso lags past the skis, or past the fall line, before they carry it,
 const TORSO_ROUND = 8*Math.PI/180;   // plus up to half this near the fall line, where the edge that carries it eases to a stop
@@ -416,39 +416,44 @@ function stepBody(dt){
   else if (s.bodyF == null) s.bodyF = 2*Math.PI*Math.round(s.torso/(2*Math.PI));
   const F = s.bodyF, rel = s.h - F;
   const skisWas = s.skisWas == null ? s.h : s.skisWas, was = s.torso, dh = s.h - skisWas;
-  // which way the legs are turning the skis: this frame's turn, or in a frame where it pauses (for up to
-  // SKIS_PAUSE, while they were still turning faster than TORSO_STILL the moment before), the way they last
-  // turned, so a slow, stepped turn (a dragged mouse) still counts
-  const r = dt > 0 ? dh/dt : 0, moving = Math.abs(r) > TORSO_STILL;
-  s.skisRate = (s.skisRate || 0) + (r - (s.skisRate || 0))*(dt > 0 ? 1 - Math.exp(-dt/SKIS_TAU) : 0);
-  if (moving){ s.skisWay = Math.sign(r); s.skisPaused = 0; } else s.skisPaused = (s.skisPaused || 0) + dt;
-  const way = moving ? Math.sign(r) : s.skisPaused <= SKIS_PAUSE + 1e-9 && Math.abs(s.skisRate) > TORSO_STILL ? (s.skisWay || 0) : 0;
+  // which way the legs are turning the skis: the way they last turned, for as long as that turn lingers (their
+  // turning speed that way, s.skisOnR or s.skisOnL, smoothed over SKIS_TAU, above TORSO_STILL), so a slow,
+  // stepped turn (a dragged mouse) still counts through its pauses. A turn the other way takes over once its own
+  // smoothed speed passes TORSO_STILL: in the first frame of a real reversal (even one mouse step), never for a
+  // creep of a few hundredths of a degree as the skis settle
+  const r = dt > 0 ? dh/dt : 0, moving = Math.abs(r) > TORSO_STILL, k = dt > 0 ? 1 - Math.exp(-dt/SKIS_TAU) : 0;
+  s.skisRate = (s.skisRate || 0) + (r - (s.skisRate || 0))*k;
+  s.skisOnR = (s.skisOnR || 0) + (Math.max(0, r) - (s.skisOnR || 0))*k;
+  s.skisOnL = (s.skisOnL || 0) + (Math.max(0, -r) - (s.skisOnL || 0))*k;
+  if (moving && Math.sign(r) !== s.skisWay && (r > 0 ? s.skisOnR : s.skisOnL) > TORSO_STILL) s.skisWay = Math.sign(r);
+  const way = (s.skisWay > 0 ? s.skisOnR : s.skisOnL) > TORSO_STILL ? (s.skisWay || 0) : 0;
   let aim;
   if (s.fallT === 0){                                        // the next apex, or with no line just now, a little way with the skis
     aim = F + (s.apexDir === null ? TORSO_FOLLOW*rel : clamp(wrapPi(s.apexDir - F), Math.min(0, TORSO_SHARE*rel), Math.max(0, TORSO_SHARE*rel)));
   } else { const fall = 2*Math.PI*Math.round(s.torso/(2*Math.PI)); aim = unwrapNear(fall + TORSO_FOLLOW*(s.h - fall), s.torso); }   // a fall
   const sep = MAX_SEP - (moving ? SEP_SOFT : 0);            // with the skis turning, it starts coming round before MAX_SEP
   const target = clamp(aim, s.h - sep, s.h + sep);         // aim is measured from F, so on the skis' own turn count
-  // its own turning speed: at most TORSO_SETTLE more than the skis' of the last moment, and never over
-  // TORSO_RATE; so with the skis held still it only settles, slowly, and never whips round on its own
-  const max = Math.min(TORSO_RATE, TORSO_SETTLE + Math.abs(s.skisRate))*dt, wasRate = s.torsoRate || 0;
+  // its own turning speed: the way the skis have just been turning, at most TORSO_SETTLE more than they did and
+  // never over TORSO_RATE; the other way, at most TORSO_SETTLE. So with the skis held still it only settles,
+  // slowly, and never whips round on its own
+  const fast = Math.min(TORSO_RATE, TORSO_SETTLE + Math.abs(s.skisRate))*dt, slow = TORSO_SETTLE*dt, wasRate = s.torsoRate || 0;
+  const lo = s.skisRate > 0 ? -slow : -fast, hi = s.skisRate < 0 ? slow : fast;
   // eased toward the target, at most that, and speeding up or slowing down at most TORSO_ACC
-  let to = s.torso + clamp(clamp((target - s.torso)*(1 - Math.exp(-dt/TORSO_TAU)), -max, max), (wasRate - TORSO_ACC*dt)*dt, (wasRate + TORSO_ACC*dt)*dt);
+  let to = s.torso + clamp(clamp((target - s.torso)*(1 - Math.exp(-dt/TORSO_TAU)), lo, hi), (wasRate - TORSO_ACC*dt)*dt, (wasRate + TORSO_ACC*dt)*dt);
   if (s.fallT === 0 && Math.abs(rel) < Math.PI/2){            // skis pointing down the hill: between them and the fall line
     const r = Math.hypot(rel, TORSO_ROUND)/2;                 // rounds min(0, rel) and max(0, rel) off near 0
     const t = wrapPi(to - F);
     to += clamp(t, rel/2 - r - TORSO_SLACK, rel/2 + r + TORSO_SLACK) - t;
   }
-  // it turns at most that speed, or as far as the skis turned this frame when they carry it (the band above,
-  // MAX_SEP): after a full circle it comes back into the band no faster than that, never in one jump
+  // it turns at most that speed, or as far as the skis turned this frame, their way, when they carry it (the
+  // band above, MAX_SEP): after a full circle it comes back into the band no faster than that, never in one jump
   let step = to - was;
   // while the legs turn the skis, the torso never starts turning the other way (it holds, or turns with them),
   // even when the player's turns are out of step with the line's; a turn it was already making eases out,
   // halving each frame, instead of stopping dead
   if (way && step*way < 0)
     step = wasRate*step > 0 ? Math.sign(step)*Math.min(Math.abs(step), Math.abs(wasRate)*dt/2) : 0;
-  const carry = Math.max(max, Math.abs(dh));
-  s.torso = clamp(was + clamp(step, -carry, carry), s.h - MAX_SEP, s.h + MAX_SEP);
+  s.torso = clamp(was + clamp(step, Math.min(lo, dh), Math.max(hi, dh)), s.h - MAX_SEP, s.h + MAX_SEP);
   s.torsoRate = dt > 0 ? (s.torso - was)/dt : 0;
   s.skisWas = s.h;
 }
@@ -607,7 +612,7 @@ function stepIdeal(dt){
   if (apex){
     const kA = (s.idealTravel + apex.d)/IDEAL_GAP, off = p => wrapPi(p.h - (base - IDEAL_KX*p.x));
     const far = Math.max(s.ideal.length ? s.ideal[s.ideal.length - 1].a : 1, 1);
-    const pts = s.ideal.filter(p => idealFade(p.a, far) >= APEX_SEEN);   // dashes drawn strongly enough to see
+    const pts = s.ideal.filter(p => idealFade(p.a, far) >= APEX_SEEN);   // dashes drawn at least APEX_SEEN of full strength (faint at 30%)
     for (let i = 1; i < pts.length; i++){
       const e0 = off(pts[i - 1]), e1 = off(pts[i]);
       if (e0*e1 > 0 || pts[i].k - pts[i - 1].k !== 1) continue;
@@ -982,11 +987,16 @@ function extrasGet(){
   return { h:input.h, rate: dt > 1e-6 ? (s.h - prev.s.h)/dt : prev ? prev.x.rate : 0 };
 }
 const extrasSet = x => { input.h = x.h; };
-// whether the apex the dashes draw (c.apexAt) is on the canvas and not under the study panel
-function apexOnScreen(c){
+// whether the apex the dashes draw (c.apexAt) is on the canvas and not under the study panel, with the panel
+// laid out as it would be with these labels (naming the apex can make it a line taller)
+function apexOnScreen(c, skis, body){
   if (!c.apexAt) return false;
+  let top = 0;
+  if (!study.hidden){
+    setLine('stSkis', 'Skis', skis); setLine('stBody', 'Body', body); $('stBody').hidden = false; placeStudy();
+    top = study.getBoundingClientRect().bottom - cv.getBoundingClientRect().top;
+  }
   const sx = W/2 + c.apexAt.x*ppm, sy = skierSY() - (c.apexAt.y - c.y)*ppm;
-  const top = study.hidden ? 0 : study.getBoundingClientRect().bottom - cv.getBoundingClientRect().top;
   return sx >= 0 && sx <= W && sy >= top + 8 && sy <= H;
 }
 // the frame in words: where the skis point and what that does to the speed (the effect), then the legs
@@ -1002,8 +1012,9 @@ function explain(c, x){
   const r = x.rate*D, ar = Math.abs(r);
   const legs = ar < 5 ? 'Legs hold the skis’ direction' : `Legs turn the skis ${r < 0 ? 'left' : 'right'} ${ar < 40 ? 'slowly' : ar < 100 ? 'quickly' : 'rapidly'}, ${Math.round(ar)}°/s`;
   // facing the apex the line shows (stepIdeal), where the player can see it: on the canvas, below the study panel
-  const atApex = c.apexAhead != null && Math.abs(wrap((c.torso - c.apexAhead)*D)) < 10 && apexOnScreen(c);
-  return { skis:`${dir}, ${speed}.`, body:`${legs}; the torso faces ${torso}${atApex ? ', toward the apex ahead' : ''}.` };
+  const skis = `${dir}, ${speed}.`, body = `${legs}; the torso faces ${torso}`, named = `${body}, toward the apex ahead.`;
+  const atApex = c.apexAhead != null && Math.abs(wrap((c.torso - c.apexAhead)*D)) < 10 && apexOnScreen(c, skis, named);
+  return { skis, body: atApex ? named : body + '.' };
 }
 
 // ---------- study: the last few seconds, frame by frame, with what caused what ----------
@@ -1057,11 +1068,13 @@ function placeStudy(){
   study.style.left = (r.left - a.left + 8) + 'px'; study.style.width = (r.width - 16) + 'px';
   study.style.top = (STUDY_AT === 'top' ? r.top - a.top + 8 : r.bottom - a.top - study.offsetHeight - 8) + 'px';
 }
-function showLabels(){ $('stWhy').hidden = !labelsOn; $('stTog').setAttribute('aria-pressed', labelsOn); placeStudy(); }
+// a new layout: the frame shown again (its labels can depend on the layout, as Rotary's apex does), or just the panel placed
+function relayStudy(){ if (studyI >= 0) showFrame(studyI); else placeStudy(); }
+function showLabels(){ $('stWhy').hidden = !labelsOn; $('stTog').setAttribute('aria-pressed', labelsOn); relayStudy(); }
 $('stBack').onclick = () => stepStudy(-1); $('stFwd').onclick = () => stepStudy(1);
 $('stTog').onclick = () => { labelsOn = !labelsOn; try{ localStorage.setItem(GAME_ID + '.labels', labelsOn ? 'on' : 'off'); }catch(e){} showLabels(); };
 showLabels();
-window.addEventListener('resize', placeStudy);
+window.addEventListener('resize', relayStudy);
 
 // ---------- loop ----------
 let last = performance.now();

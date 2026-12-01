@@ -647,11 +647,13 @@ function placeStudy(){
   study.style.left = (r.left - a.left + 8) + 'px'; study.style.width = (r.width - 16) + 'px';
   study.style.top = (STUDY_AT === 'top' ? r.top - a.top + 8 : r.bottom - a.top - study.offsetHeight - 8) + 'px';
 }
-function showLabels(){ $('stWhy').hidden = !labelsOn; $('stTog').setAttribute('aria-pressed', labelsOn); placeStudy(); }
+// a new layout: the frame shown again (its labels can depend on the layout, as Rotary's apex does), or just the panel placed
+function relayStudy(){ if (studyI >= 0) showFrame(studyI); else placeStudy(); }
+function showLabels(){ $('stWhy').hidden = !labelsOn; $('stTog').setAttribute('aria-pressed', labelsOn); relayStudy(); }
 $('stBack').onclick = () => stepStudy(-1); $('stFwd').onclick = () => stepStudy(1);
 $('stTog').onclick = () => { labelsOn = !labelsOn; try{ localStorage.setItem(GAME_ID + '.labels', labelsOn ? 'on' : 'off'); }catch(e){} showLabels(); };
 showLabels();
-window.addEventListener('resize', placeStudy);
+window.addEventListener('resize', relayStudy);
 
 // ---------- run, pause and the cards ----------
 // Paused is a freeze frame: only the top bar changes, into the pause bar, so the skis, tracks, force arrow,

@@ -15,7 +15,7 @@ const DT = 1/60;
 let failed = 0;
 for (const key of Object.keys(TRAILS)) {
   const T = TRAILS[key];
-  globalThis.s = { T, x: 0, y: 0, v: T.target/3.6, h: 0, idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexAhead: null };
+  globalThis.s = { T, x: 0, y: 0, v: T.target/3.6, h: 0, idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexFrom: null, apexAhead: null };
   let t = 0, tIn = 0, tAll = 0, lo = Infinity, hi = 0, xMin = 0, xMax = 0;
   while (s.y < T.len && t < 300) {
     stepIdeal(DT);                       // s.idealWant: where the line turns the skis next

@@ -25,6 +25,9 @@
 //   keeper: across the hill (70°) while faster than the target, then 25° on the other side; 150°/s, 0.15 s late
 //   straight: follows the line exactly for 6 s, then holds the skis straight down the fall line
 //   human:    random turns of 15-90°, held 0.3-2 s, some on the same side, some straight (240°/s, 0.12 s late)
+//   wiggle:   a ±70° swing every 2.6 s at 240°/s, which on Green slows the skier nearly to a stop
+//   drag:     ±70° every 2 s, the wheel dragged slowly (40°/s) and its value taken every other frame
+//   pixel:    ±70° every 3 s, dragged at 25°/s in whole degrees (a mouse's pixel steps)
 //
 // The torso (the game's own picture of rotation, not a PSIA measurement) must turn less than the skis, for
 // every rider:
@@ -32,12 +35,17 @@
 //   at the fall line: how far it faces from the fall line, either way, as the skis cross it (°)
 //   past:   frames it faces more than 8° further across than the skis, or more than 8° the other side of the
 //           fall line from them
-//   swing:  how far it turns from the fall line (p95) as a share of how far the skis do: some, but less
+//   swing:  how far it turns from the fall line (p95) as a share of how far the skis do: less (and for riders
+//           on the line, some)
 //   rate:   its fastest turn, never faster than the skis can turn (ROT_RATE)
 //   jerks:  frames its turning rate changes by more than 80°/s, never more than the skis' own such frames
-//   against: the most it turns the opposite way to the skis while both turn faster than 30°/s, in one go (°)
+//   against: the most it turns the opposite way to the skis while both turn faster than 30°/s, in one go (°);
+//            and within a turn (the skis turning one way, from when they have turned 2°, held still for up to
+//            0.1 s at a time but not creeping back), the most it turns back the other way from the furthest it
+//            got (°), which also catches a slow, stepped turn
 //   label:  of the frames the study label would say "toward the apex ahead", the share where the torso is more
-//           than 15° from every apex the dashes draw (where their direction crosses the line's middle)
+//           than 15° from every apex the dashes draw clearly (where their direction crosses the line's middle,
+//           on dashes drawn at least 15% of full strength)
 //   straight: for the straight rider, the most it is off the skis once they have held straight for 0.5 s
 // On each trail, with the skis held straight down the fall line for 2 s from the start, it must stay put;
 // through 3 s of full circles each way (then following the line again) it must never move more in a frame than
@@ -57,8 +65,10 @@ require('./rotary-sim.js')();   // the game's code, as globals
 // an exact rider should see a line that stands still; others see it follow them without jumping
 const LIMITS = { exact: { wobble95: 3, jumpMax: 2 }, other: { wobble95: 40, jumpMax: 30 },
                  path95: 20, leadMax: 8, crossMax: 8, past: 0, swingShare: [0.35, 0.75], facing: 50, straightMax: 3,
-                 aimStep: 10, followJerks: 2, against: 4, labelOff: 2, stillTravel: 8 };
+                 aimStep: 10, followJerks: 2, against: 4, within: 6, labelOff: 2, stillTravel: 8 };
 const D = 180/Math.PI, R = Math.PI/180;
+const STILL = 2*R;                          // rad/s: skis turning slower than this are held still
+const NEAR = 0.95*SKIER_SCALE + 0.3;        // m: where the drawn line starts, just past the ski tips (as the game draws it)
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 const pct = (a, q) => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(q*b.length))]; };
@@ -66,7 +76,7 @@ const nearest = (pts, p) => { let best = null, bd = Infinity; for (const q of pt
 function segDist(p, a, b) { const vx = b.x - a.x, vy = b.y - a.y, L = vx*vx + vy*vy, t = L ? clamp(((p.x - a.x)*vx + (p.y - a.y)*vy)/L, 0, 1) : 0; return Math.hypot(p.x - a.x - t*vx, p.y - a.y - t*vy); }
 const lineDist = (p, line) => { let m = Infinity; for (let i = 1; i < line.length; i++) m = Math.min(m, segDist(p, line[i - 1], line[i])); return m; };
 const newState = T => ({ T, x: 0, y: 0, v: T.target/3.6, h: 0, pitch: T.pitch[0][1], torso: 0, fallT: 0,
-  idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexFrom: null, apexAhead: null, skisWas: null });
+  idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexFrom: null, apexAhead: null, skisWas: null, torsoRate: 0, skisRate: 0 });
 const ahead = (L, dirOnly) => {   // the line as last drawn (none before the first frame)
   const pts = s.ideal || [], p = pts.find(q => Math.hypot(q.x - s.x, q.y - s.y) >= L) || pts[pts.length - 1];
   return !p ? s.h : dirOnly ? p.h : Math.atan2(p.x - s.x, p.y - s.y); };
@@ -98,14 +108,21 @@ const RIDERS = {           // where the wheel aims, how fast it turns (°/s), ho
   straight: [t => t < 6 ? s.idealWant : 0, 150, 0, false],
   human:    [humanAim, 240, 0.12, false],
   wiggle:   [t => 70*R*Math.sin(2*Math.PI*t/2.6), 240, 0, false],
+  drag:     [t => (Math.floor(t/2) % 2 ? -70 : 70)*R, 40, 0, false, { hold: 2 }],
+  pixel:    [t => (Math.floor(t/3) % 2 ? -70 : 70)*R, 25, 0, false, { px: 1 }],
 };
 
-function ride(T, [aim, wheelRate, late, follows], DT, maxT = 120) {
+function ride(T, [aim, wheelRate, late, follows, input = {}], DT, maxT = 120) {
   globalThis.s = newState(T);
   side = 1; switched = 0;
   let wheel = 0, t = 0, prev = null, prev2 = null, vMax = 0, tMax = 0, apexN = 0, facingN = 0, fell = false;
   let past = 0, straightFor = 0, straightMax = 0, prevTr = null, prevSr = null, jerks = 0, skiJerks = 0, aimStep = 0, prevAim = null;
-  let against = 0, againstMax = 0, labelN = 0, labelOff = 0;
+  let against = 0, againstMax = 0, labelN = 0, labelOff = 0, frame = 0, held = 0;
+  // within a turn: while the skis turn one way (pauses up to 0.1 s allowed), the most the torso turns back the
+  // other way from the furthest it got that way, counting once the skis have turned 2° (a one-frame flicker of
+  // the skis doesn't start a turn)
+  let cWay = 0, cPause = 0, cPeak = null, cSkis = 0, cBack = 0, cSeen = 0, contraMax = 0;
+  const cEnd = () => { if (cWay && cSkis >= 5*R) contraMax = Math.max(contraMax, cSeen); cWay = 0; cBack = 0; cSeen = 0; cSkis = 0; cPeak = null; };
   const lag = [], wob = [], jump = [], lead = [], cross = [], tsw = [], ssw = [], shown = [], path = [];
   while (s.y < T.len - 5 && t < maxT) {
     let want = aim(t);
@@ -114,7 +131,9 @@ function ride(T, [aim, wheelRate, late, follows], DT, maxT = 120) {
     wheel += clamp(want - wheel, -wheelRate*R*DT, wheelRate*R*DT);
     s.pitch = pitchAt(T, s.y);
     const h0 = s.h, t0 = s.torso;
-    idealStep(T, s, wheel, s.pitch, ROT_RATE*R, DT);        // the skis: step()'s speed physics
+    // stepped input, as a dragged mouse gives: the wheel's value held for some frames, or in whole degrees
+    held = input.hold ? (frame++ % input.hold === 0 ? wheel : held) : input.px ? Math.round(wheel/(input.px*R))*input.px*R : wheel;
+    idealStep(T, s, held, s.pitch, ROT_RATE*R, DT);         // the skis: step()'s speed physics
     if (Math.abs(s.x) > TRAIL_W/2 - 0.6) s.x = Math.sign(s.x)*(TRAIL_W/2 - 0.6);
     stepIdeal(DT);
     stepBody(DT);
@@ -122,6 +141,16 @@ function ride(T, [aim, wheelRate, late, follows], DT, maxT = 120) {
     vMax = Math.max(vMax, s.v*3.6);
     if (s.v*3.6 >= T.target*FALL_X) { fell = true; break; }   // the game would fall here
     const h = wrap(s.h), to = wrap(s.torso), skisRate = (s.h - h0)/DT, torsoRate = (s.torso - t0)/DT;
+    const way = Math.abs(s.h - h0) > 10*R*DT ? Math.sign(s.h - h0) : 0;
+    let open = true;
+    if (way && way === cWay) { cPause = 0; cSkis += Math.abs(s.h - h0); }
+    else if (way) { cEnd(); cWay = way; cPause = 0; cSkis = Math.abs(s.h - h0); }
+    else if (cWay && (s.h - h0)*cWay < -STILL*DT) { cEnd(); open = false; }   // the skis creep back: that turn is over
+    else if (cWay) { cPause += DT; if (cPause > 0.1 + 1e-9) { cEnd(); open = false; } }
+    if (open && cWay && cSkis >= 2*R) {
+      cPeak = cPeak === null ? s.torso*cWay : Math.max(cPeak, s.torso*cWay);
+      cBack = Math.max(cBack, cPeak - s.torso*cWay); if (way === cWay) cSeen = cBack;
+    }
     tMax = Math.max(tMax, Math.abs(torsoRate)*D);
     if (prevTr !== null) {
       if (Math.abs(torsoRate - prevTr)*D > 80) jerks++;
@@ -139,7 +168,8 @@ function ride(T, [aim, wheelRate, late, follows], DT, maxT = 120) {
     if (s.apexAhead !== null && Math.abs(wrap(s.torso - s.apexAhead)) < 10*R) {   // the label would name the apex
       labelN++;
       const base = 2*Math.PI*Math.round(s.h/(2*Math.PI)), off = p => wrap(p.h - (base - IDEAL_KX*p.x));
-      const pts = s.ideal.filter(p => p.a >= IDEAL_NEAR);
+      const far = Math.max(s.ideal.length ? s.ideal[s.ideal.length - 1].a : 1, 1);
+      const pts = s.ideal.filter(p => (1 - p.a/far)*clamp((p.a - NEAR)/1.2, 0, 1) >= 0.15);   // drawn at 15% strength or more
       let near = Infinity;   // the drawn apex nearest where the torso faces
       for (let i = 1; i < pts.length; i++) if (off(pts[i - 1])*off(pts[i]) <= 0) {
         const f = off(pts[i - 1])/(off(pts[i - 1]) - off(pts[i]) || 1);
@@ -170,11 +200,12 @@ function ride(T, [aim, wheelRate, late, follows], DT, maxT = 120) {
       prev2 = prev; prev = pts;
     }
   }
+  cEnd();
   // each dash shown against the path then skied (the dashes the skier reached)
   const off = [], thin = path.filter((p, i) => i % 4 === 0);
   for (const p of shown) if (p.y < s.y - 1) off.push(lineDist(p, thin)*100);
   return { wobble95: pct(wob, .95), jumpMax: pct(jump, 1), vMax, fell, path95: pct(off, .95), tMax, past, jerks, skiJerks, straightMax, aimStep,
-           againstMax, labelOff: labelN ? 100*labelOff/labelN : 0, labelN,
+           againstMax, contraMax: contraMax*D, labelOff: labelN ? 100*labelOff/labelN : 0, labelN,
            leadMax: pct(lead, 1), crossMax: pct(cross, 1), swingShare: pct(tsw, .95)/Math.max(pct(ssw, .95), 1), facing: apexN ? 100*facingN/apexN : 0 };
 }
 
@@ -202,15 +233,15 @@ for (const hz of [60, 120]) {
       if (r.leadMax > LIMITS.leadMax) bad.push('torso leads');
       if (r.crossMax > LIMITS.crossMax) bad.push('torso off the fall line as the skis cross it');
       if (r.past > LIMITS.past) bad.push('torso past the skis or the fall line');
-      if (r.swingShare < LIMITS.swingShare[0] || r.swingShare > LIMITS.swingShare[1]) bad.push('torso swing');
+      if ((follows && r.swingShare < LIMITS.swingShare[0]) || r.swingShare > LIMITS.swingShare[1]) bad.push('torso swing');
       if (r.tMax > ROT_RATE + 1) bad.push('torso too fast');
       if (r.jerks > r.skiJerks) bad.push('torso jerkier than the skis');
       if (who === 'straight' && r.straightMax > LIMITS.straightMax) bad.push('torso twisted on a straight run');
-      if (r.againstMax > LIMITS.against) bad.push('torso turns against the skis');
+      if (r.againstMax > LIMITS.against || r.contraMax > LIMITS.within) bad.push('torso turns against the skis');
       if (r.labelOff > LIMITS.labelOff) bad.push('label names an apex the line does not draw there');
       text += `lead ${Math.round(r.leadMax)}° (≤ ${LIMITS.leadMax}), at the fall line ${Math.round(r.crossMax)}° (≤ ${LIMITS.crossMax}),` +
         ` past ${r.past} frames (≤ ${LIMITS.past}), swing ${r.swingShare.toFixed(2)} (${LIMITS.swingShare.join('-')}),` +
-        ` fastest ${Math.round(r.tMax)}°/s (≤ ${ROT_RATE}), jerks ${r.jerks} (skis ${r.skiJerks}), against ${r.againstMax.toFixed(1)}° (≤ ${LIMITS.against}),` +
+        ` fastest ${Math.round(r.tMax)}°/s (≤ ${ROT_RATE}), jerks ${r.jerks} (skis ${r.skiJerks}), against ${r.againstMax.toFixed(1)}° (≤ ${LIMITS.against}), back within a turn ${r.contraMax.toFixed(1)}° (≤ ${LIMITS.within}),` +
         ` label off the drawn apex ${r.labelOff.toFixed(1)}% of ${r.labelN} (≤ ${LIMITS.labelOff}%)` +
         (who === 'straight' ? `, off straight skis ${r.straightMax.toFixed(1)}° (≤ ${LIMITS.straightMax})` : '');
       row(!bad.length, text + (bad.length ? '  ← ' + bad.join(', ') : ''));

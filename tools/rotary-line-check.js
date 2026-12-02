@@ -49,6 +49,8 @@
 //           on the line, some)
 //   rate:   its fastest turn, never faster than the skis can turn (ROT_RATE)
 //   jerks:  frames its turning rate changes by more than 80°/s, never more than the skis' own such frames
+//   starts: frames it starts from rest (under 3°/s) faster than 1000°/s² and faster than the skis turn: none
+//           (its own turning eases in, TORSO_EASE; only the skis carrying it change its speed faster)
 //   against: the most it turns the opposite way to the skis while both turn faster than 30°/s, in one go (°);
 //            and within a turn (the skis turning one way, held still for up to 0.1 s at a time but not creeping
 //            back; turns of 5° or more), the most it turns back the other way from the furthest it got, counted
@@ -92,7 +94,7 @@ require('./rotary-sim.js')();   // the game's code, as globals
 // an exact rider should see a line that stands still; others see it follow them without jumping
 const LIMITS = { exact: { wobble95: 3, jumpMax: 2 }, other: { wobble95: 40, jumpMax: 30 },
                  path95: 20, leadMax: 8, crossMax: 8, past: 0, swingShare: [0.35, 0.75], facing: 50, facingApex: 90, straightMax: 3,
-                 aimStep: 10, followJerks: 2, against: 4, within: 6, inputBack: 3, labelOff: 2, stillTravel: 16, settleAfter: 0.3, settleRate: 40, backRate: 35, settleGap: 10, hold: [0.1, 0.45], ease: 450, stall: 0.45 };
+                 aimStep: 10, followJerks: 2, against: 4, within: 6, inputBack: 3, labelOff: 2, stillTravel: 16, settleAfter: 0.3, settleRate: 40, backRate: 35, settleGap: 10, hold: [0.1, 0.45], ease: 450, stall: 0.45, starts: 0 };
 const D = 180/Math.PI, R = Math.PI/180;
 const STILL = 2*R;                          // rad/s: skis turning slower than this are held still
 const SHARE = 0.7;   // the most of the skis' angle the torso turns: PLAN's TORSO_SHARE, fixed here so a damped torso fails
@@ -149,7 +151,7 @@ function ride(T, [aim, wheelRate, late, follows, input = {}], step, maxT = 120) 
   side = 1; switched = 0;
   let nextShow = 0, wheel = 0, t = 0, prev = null, prev2 = null, vMax = 0, tMax = 0, apexN = 0, facingN = 0, fell = false;
   let past = 0, straightFor = 0, straightMax = 0, prevTr = null, prevSr = null, jerks = 0, skiJerks = 0, aimStep = 0, prevAim = null;
-  let against = 0, againstMax = 0, labelN = 0, labelOff = 0, frame = 0, held = 0, facingApexN = 0;
+  let against = 0, againstMax = 0, labelN = 0, labelOff = 0, frame = 0, held = 0, facingApexN = 0, starts = 0;
   // within a turn: while the skis turn one way (pauses up to 0.1 s allowed), the most the torso turns back the
   // other way from the furthest it got that way, from the turn's first frame (so a turn the torso carries on
   // past the skis' reversal counts); only turns of the skis of 5° or more count (a flicker of the skis isn't one)
@@ -199,6 +201,9 @@ function ride(T, [aim, wheelRate, late, follows, input = {}], step, maxT = 120) 
       cBack = Math.max(cBack, cPeak - s.torso*cWay); if (way === cWay) cSeen = cBack;
     }
     tMax = Math.max(tMax, Math.abs(torsoRate)*D);
+    // a start from rest with a jerk: from under 3°/s, speeding up faster than 1000°/s² (the game's own limit is
+    // 400, TORSO_EASE), more than 3°/s faster than the skis (so not carried by them)
+    if (prevTr !== null && Math.abs(prevTr) < 3*R && (Math.abs(torsoRate) - Math.abs(prevTr))/DT > 1000*R && Math.abs(torsoRate) > Math.abs(skisRate) + 3*R) starts++;
     if (prevTr !== null) {
       if (Math.abs(torsoRate - prevTr)*D > 80) jerks++;
       if (Math.abs(skisRate - prevSr)*D > 80) skiJerks++;
@@ -257,7 +262,7 @@ function ride(T, [aim, wheelRate, late, follows, input = {}], step, maxT = 120) 
   const off = [], thin = path.filter((p, i) => i % 4 === 0);
   for (const p of shown) if (p.y < s.y - 1) off.push(lineDist(p, thin)*100);
   return { wobble95: pct(wob, .95), jumpMax: pct(jump, 1), vMax, fell, path95: pct(off, .95), tMax, past, jerks, skiJerks, straightMax, aimStep,
-           againstMax, contraMax: contraMax*D, inputBack: inputBack*D, sweep: !!input.sweep, facingApex: apexN ? 100*facingApexN/apexN : 0, labelOff: labelN ? 100*labelOff/labelN : 0, labelN,
+           againstMax, starts, contraMax: contraMax*D, inputBack: inputBack*D, sweep: !!input.sweep, facingApex: apexN ? 100*facingApexN/apexN : 0, labelOff: labelN ? 100*labelOff/labelN : 0, labelN,
            leadMax: pct(lead, 1), crossMax: pct(cross, 1), swingShare: pct(tsw, .95)/Math.max(pct(ssw, .95), 1), facing: apexN ? 100*facingN/apexN : 0 };
 }
 
@@ -291,12 +296,13 @@ for (const hz of [60, 120, 'uneven']) {
       if ((follows && r.swingShare < LIMITS.swingShare[0]) || r.swingShare > LIMITS.swingShare[1]) bad.push('torso swing');
       if (r.tMax > ROT_RATE + 1) bad.push('torso too fast');
       if (r.jerks > r.skiJerks) bad.push('torso jerkier than the skis');
+      if (r.starts > LIMITS.starts) bad.push('torso starts off with a jerk');
       if (who === 'straight' && r.straightMax > LIMITS.straightMax) bad.push('torso twisted on a straight run');
       if (r.againstMax > LIMITS.against || r.contraMax > LIMITS.within || (r.sweep && r.inputBack > LIMITS.inputBack)) bad.push('torso turns against the skis');
       if (r.labelOff > LIMITS.labelOff) bad.push('label names an apex the line does not draw there');
       text += `lead ${Math.round(r.leadMax)}° (≤ ${LIMITS.leadMax}), at the fall line ${Math.round(r.crossMax)}° (≤ ${LIMITS.crossMax}),` +
         ` past ${r.past} frames (≤ ${LIMITS.past}), swing ${r.swingShare.toFixed(2)} (${LIMITS.swingShare.join('-')}),` +
-        ` fastest ${Math.round(r.tMax)}°/s (≤ ${ROT_RATE}), jerks ${r.jerks} (skis ${r.skiJerks}), against ${r.againstMax.toFixed(1)}° (≤ ${LIMITS.against}), back within a turn ${r.contraMax.toFixed(1)}° (≤ ${LIMITS.within}),` +
+        ` fastest ${Math.round(r.tMax)}°/s (≤ ${ROT_RATE}), jerks ${r.jerks} (skis ${r.skiJerks}), starts from rest in one frame ${r.starts} (≤ ${LIMITS.starts}), against ${r.againstMax.toFixed(1)}° (≤ ${LIMITS.against}), back within a turn ${r.contraMax.toFixed(1)}° (≤ ${LIMITS.within}),` +
         (r.sweep ? ` back against the stepped input ${r.inputBack.toFixed(1)}° (≤ ${LIMITS.inputBack}),` : '') +
         ` label off the drawn apex ${r.labelOff.toFixed(1)}% of ${r.labelN} (≤ ${LIMITS.labelOff}%)` +
         (who === 'straight' ? `, off straight skis ${r.straightMax.toFixed(1)}° (≤ ${LIMITS.straightMax})` : '');

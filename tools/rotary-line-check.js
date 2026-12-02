@@ -49,8 +49,9 @@
 //           on the line, some)
 //   rate:   its fastest turn, never faster than the skis can turn (ROT_RATE)
 //   jerks:  frames its turning rate changes by more than 80°/s, never more than the skis' own such frames
-//   starts: frames it starts from rest (under 3°/s) faster than 1000°/s² and faster than the skis turn: none
-//           (its own turning eases in, TORSO_EASE; only the skis carrying it change its speed faster)
+//   launch: the most its own turning (faster than the skis turn, so not carried by them) is beyond what it
+//           could have eased up to since it was last at rest (3°/s + 400°/s² a second, TORSO_EASE): at most
+//           0.5°/s, so it never starts off with a jerk, nor keeps a speed a twitch of the skis carried it to
 //   against: the most it turns the opposite way to the skis while both turn faster than 30°/s, in one go (°);
 //            and within a turn (the skis turning one way, held still for up to 0.1 s at a time but not creeping
 //            back; turns of 5° or more), the most it turns back the other way from the furthest it got, counted
@@ -73,14 +74,17 @@
 // 70° while a resting hand wobbles the wheel ±0.2-1° at 60 pointer events a second), at 30, 60 and 120 frames a
 // second and with uneven frame times, it must never turn back against the skis' last turn faster than 35°/s
 // (after a pull-back or a creep it eases back into the turn it was following through, and a wobble has no turn:
-// those don't count), through a creep hold at least 0.1 s before turning against the turn, never turn faster
-// than TORSO_RATE at all, never speed up (from rest, or from turning the other way) faster than 450°/s²
-// (TORSO_EASE), only settle (at most 40°/s once they have been still for 0.3 s), after a pull-back pause (under
-// 3°/s, more than 2° from its aim) at most 0.45 s before it moves on, counting a pause that lasts to the end of
-// the run, turned past straight up the hill move at most 16° in all (it eases back to MAX_SEP from the skis, the
-// soft zone SEP_SOFT opening once they stop) and always ease back, after holding 0.1-0.45 s (while their turn
-// lingers, SKIS_TAU; those runs last 12 s, long enough for the slow turns to finish), and in a held traverse end
-// up within 10° of where it aims, still or with a wobbling hand (median over its last 2 s).
+// those don't count), and never against their turn of the last moment (smoothed over 0.08 s, as PLAN defines it)
+// faster than 35°/s on its own (not carried by them), in any of these cases; through a creep hold at least 0.1 s
+// before turning against the turn; never turn faster than TORSO_RATE at all; never speed up (from rest, or from
+// turning the other way) faster than 450°/s² with the skis still, nor turn on its own beyond what it could have
+// eased up to since it was last at rest (launch, above); only settle (at most 40°/s once they have been still for
+// 0.3 s); for 2 s after a pull-back, never spend more than 0.45 s more than 2° from its aim without turning toward
+// it at 6°/s or more (a pause, a crawl, or a stop that lasts to the end of those 2 s); turned past straight up the
+// hill move at most 16° in all (it eases back to MAX_SEP from the skis, the soft zone SEP_SOFT opening once they
+// stop) and always ease back all the way to MAX_SEP, after holding 0.1-0.45 s (while their turn lingers, SKIS_TAU;
+// those runs last 12 s, long enough for the slow turns to finish); and in a held traverse end up within 10° of
+// where it aims, still or with a wobbling hand (median over its last 2 s).
 //
 // At an even 30 frames a second the skis turn 5° a frame and the line's per-frame limits don't hold (PLAN.md,
 // Known issues).
@@ -94,10 +98,17 @@ require('./rotary-sim.js')();   // the game's code, as globals
 // an exact rider should see a line that stands still; others see it follow them without jumping
 const LIMITS = { exact: { wobble95: 3, jumpMax: 2 }, other: { wobble95: 40, jumpMax: 30 },
                  path95: 20, leadMax: 8, crossMax: 8, past: 0, swingShare: [0.35, 0.75], facing: 50, facingApex: 90, straightMax: 3,
-                 aimStep: 10, followJerks: 2, against: 4, within: 6, inputBack: 3, labelOff: 2, stillTravel: 16, settleAfter: 0.3, settleRate: 40, backRate: 35, settleGap: 10, hold: [0.1, 0.45], ease: 450, stall: 0.45, starts: 0 };
+                 aimStep: 10, followJerks: 2, against: 4, within: 6, inputBack: 3, labelOff: 2, stillTravel: 16, settleAfter: 0.3, settleRate: 40, backRate: 35, settleGap: 10, hold: [0.1, 0.45], ease: 450, stall: 0.45, launch: 0.5, againstSmooth: 35 };
 const D = 180/Math.PI, R = Math.PI/180;
 const STILL = 2*R;                          // rad/s: skis turning slower than this are held still
 const SHARE = 0.7;   // the most of the skis' angle the torso turns: PLAN's TORSO_SHARE, fixed here so a damped torso fails
+const EASE = 400;    // °/s²: how fast the torso's own turning may speed up, PLAN's TORSO_EASE, fixed here
+// launch: how far the torso's own turning (faster than the skis turn, so not carried by them) is beyond what it
+// could have eased up to since it was last at rest (under 3°/s), in °/s; call per frame with the time, its rate
+// and the skis'
+const launcher = () => { let tRest = null, worst = 0;
+  return { step(t, rate, skis) { rate = Math.abs(rate); if (rate < 3) { tRest = t; return; }
+    if (tRest !== null && rate > Math.abs(skis) + 3) worst = Math.max(worst, rate - (3 + EASE*(t - tRest))); }, get worst() { return worst; } }; };
 const NEAR = 0.95*SKIER_SCALE + 0.3;        // m: where the drawn line starts, just past the ski tips (as the game draws it)
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -106,7 +117,7 @@ const nearest = (pts, p) => { let best = null, bd = Infinity; for (const q of pt
 function segDist(p, a, b) { const vx = b.x - a.x, vy = b.y - a.y, L = vx*vx + vy*vy, t = L ? clamp(((p.x - a.x)*vx + (p.y - a.y)*vy)/L, 0, 1) : 0; return Math.hypot(p.x - a.x - t*vx, p.y - a.y - t*vy); }
 const lineDist = (p, line) => { let m = Infinity; for (let i = 1; i < line.length; i++) m = Math.min(m, segDist(p, line[i - 1], line[i])); return m; };
 const newState = T => ({ T, x: 0, y: 0, v: T.target/3.6, h: 0, pitch: T.pitch[0][1], torso: 0, fallT: 0,
-  idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexFrom: null, apexAhead: null, apexAt: null, skisWas: null, torsoRate: 0, skisRate: 0, skisWay: 0, skisOnR: 0, skisOnL: 0, bodyF: null });
+  idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexFrom: null, apexAhead: null, apexAt: null, skisWas: null, torsoRate: 0, torsoOwn: 0, skisRate: 0, skisWay: 0, skisOnR: 0, skisOnL: 0, bodyF: null });
 const ahead = (L, dirOnly) => {   // the line as last drawn (none before the first frame)
   const pts = s.ideal || [], p = pts.find(q => Math.hypot(q.x - s.x, q.y - s.y) >= L) || pts[pts.length - 1];
   return !p ? s.h : dirOnly ? p.h : Math.atan2(p.x - s.x, p.y - s.y); };
@@ -151,7 +162,7 @@ function ride(T, [aim, wheelRate, late, follows, input = {}], step, maxT = 120) 
   side = 1; switched = 0;
   let nextShow = 0, wheel = 0, t = 0, prev = null, prev2 = null, vMax = 0, tMax = 0, apexN = 0, facingN = 0, fell = false;
   let past = 0, straightFor = 0, straightMax = 0, prevTr = null, prevSr = null, jerks = 0, skiJerks = 0, aimStep = 0, prevAim = null;
-  let against = 0, againstMax = 0, labelN = 0, labelOff = 0, frame = 0, held = 0, facingApexN = 0, starts = 0;
+  let against = 0, againstMax = 0, labelN = 0, labelOff = 0, frame = 0, held = 0, facingApexN = 0; const launch = launcher();
   // within a turn: while the skis turn one way (pauses up to 0.1 s allowed), the most the torso turns back the
   // other way from the furthest it got that way, from the turn's first frame (so a turn the torso carries on
   // past the skis' reversal counts); only turns of the skis of 5° or more count (a flicker of the skis isn't one)
@@ -201,9 +212,7 @@ function ride(T, [aim, wheelRate, late, follows, input = {}], step, maxT = 120) 
       cBack = Math.max(cBack, cPeak - s.torso*cWay); if (way === cWay) cSeen = cBack;
     }
     tMax = Math.max(tMax, Math.abs(torsoRate)*D);
-    // a start from rest with a jerk: from under 3°/s, speeding up faster than 1000°/s² (the game's own limit is
-    // 400, TORSO_EASE), more than 3°/s faster than the skis (so not carried by them)
-    if (prevTr !== null && Math.abs(prevTr) < 3*R && (Math.abs(torsoRate) - Math.abs(prevTr))/DT > 1000*R && Math.abs(torsoRate) > Math.abs(skisRate) + 3*R) starts++;
+    launch.step(t, torsoRate*D, skisRate*D);   // its own turning, faster than it could have eased up to
     if (prevTr !== null) {
       if (Math.abs(torsoRate - prevTr)*D > 80) jerks++;
       if (Math.abs(skisRate - prevSr)*D > 80) skiJerks++;
@@ -262,7 +271,7 @@ function ride(T, [aim, wheelRate, late, follows, input = {}], step, maxT = 120) 
   const off = [], thin = path.filter((p, i) => i % 4 === 0);
   for (const p of shown) if (p.y < s.y - 1) off.push(lineDist(p, thin)*100);
   return { wobble95: pct(wob, .95), jumpMax: pct(jump, 1), vMax, fell, path95: pct(off, .95), tMax, past, jerks, skiJerks, straightMax, aimStep,
-           againstMax, starts, contraMax: contraMax*D, inputBack: inputBack*D, sweep: !!input.sweep, facingApex: apexN ? 100*facingApexN/apexN : 0, labelOff: labelN ? 100*labelOff/labelN : 0, labelN,
+           againstMax, launch: launch.worst, contraMax: contraMax*D, inputBack: inputBack*D, sweep: !!input.sweep, facingApex: apexN ? 100*facingApexN/apexN : 0, labelOff: labelN ? 100*labelOff/labelN : 0, labelN,
            leadMax: pct(lead, 1), crossMax: pct(cross, 1), swingShare: pct(tsw, .95)/Math.max(pct(ssw, .95), 1), facing: apexN ? 100*facingN/apexN : 0 };
 }
 
@@ -296,13 +305,13 @@ for (const hz of [60, 120, 'uneven']) {
       if ((follows && r.swingShare < LIMITS.swingShare[0]) || r.swingShare > LIMITS.swingShare[1]) bad.push('torso swing');
       if (r.tMax > ROT_RATE + 1) bad.push('torso too fast');
       if (r.jerks > r.skiJerks) bad.push('torso jerkier than the skis');
-      if (r.starts > LIMITS.starts) bad.push('torso starts off with a jerk');
+      if (r.launch > LIMITS.launch) bad.push('torso starts off with a jerk');
       if (who === 'straight' && r.straightMax > LIMITS.straightMax) bad.push('torso twisted on a straight run');
       if (r.againstMax > LIMITS.against || r.contraMax > LIMITS.within || (r.sweep && r.inputBack > LIMITS.inputBack)) bad.push('torso turns against the skis');
       if (r.labelOff > LIMITS.labelOff) bad.push('label names an apex the line does not draw there');
       text += `lead ${Math.round(r.leadMax)}° (≤ ${LIMITS.leadMax}), at the fall line ${Math.round(r.crossMax)}° (≤ ${LIMITS.crossMax}),` +
         ` past ${r.past} frames (≤ ${LIMITS.past}), swing ${r.swingShare.toFixed(2)} (${LIMITS.swingShare.join('-')}),` +
-        ` fastest ${Math.round(r.tMax)}°/s (≤ ${ROT_RATE}), jerks ${r.jerks} (skis ${r.skiJerks}), starts from rest in one frame ${r.starts} (≤ ${LIMITS.starts}), against ${r.againstMax.toFixed(1)}° (≤ ${LIMITS.against}), back within a turn ${r.contraMax.toFixed(1)}° (≤ ${LIMITS.within}),` +
+        ` fastest ${Math.round(r.tMax)}°/s (≤ ${ROT_RATE}), jerks ${r.jerks} (skis ${r.skiJerks}), own turning beyond its ease ${r.launch.toFixed(1)}°/s (≤ ${LIMITS.launch}), against ${r.againstMax.toFixed(1)}° (≤ ${LIMITS.against}), back within a turn ${r.contraMax.toFixed(1)}° (≤ ${LIMITS.within}),` +
         (r.sweep ? ` back against the stepped input ${r.inputBack.toFixed(1)}° (≤ ${LIMITS.inputBack}),` : '') +
         ` label off the drawn apex ${r.labelOff.toFixed(1)}% of ${r.labelN} (≤ ${LIMITS.labelOff}%)` +
         (who === 'straight' ? `, off straight skis ${r.straightMax.toFixed(1)}° (≤ ${LIMITS.straightMax})` : '');
@@ -339,7 +348,7 @@ for (const hz of [60, 120]) for (const key of Object.keys(TRAILS)) {   // full c
 }
 for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS)) {   // skis held still
   const T = TRAILS[key];
-  let travel = 0, settle = 0, fastest = 0, back = 0, gap = 0, holdMin = Infinity, holdMax = 0, never = 0, ease = 0, stall = 0, creepHold = Infinity, wobble = 0;
+  let travel = 0, settle = 0, fastest = 0, back = 0, gap = 0, holdMin = Infinity, holdMax = 0, never = 0, ease = 0, stall = 0, creepHold = Infinity, wobble = 0, launchMax = 0, againstS = 0;
   // [where the wheel goes (null: it stays), whether the torso should stay where it is, a held traverse,
   //  { eases: it must ease back, nudge: the skis are pulled back as they stop, creep: they creep back as they
   //  settle, wobble: a resting hand wobbles the wheel, long: seconds to run (7 if not given) }]
@@ -381,15 +390,15 @@ for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS))
   }
   // how far the torso is from where it aims (the next apex, held between the fall line and 70% of the skis' angle,
   // and within MAX_SEP of them), in degrees; 0 with no line
-  const offAim = () => { if (s.apexDir === null) return 0;
+  const aimAt = () => { if (s.apexDir === null) return null;
     const F = 2*Math.PI*Math.round(s.h/(2*Math.PI)), rel = s.h - F;
-    const aimAt = clamp(F + clamp(wrap(s.apexDir - F), Math.min(0, SHARE*rel), Math.max(0, SHARE*rel)), s.h - MAX_SEP, s.h + MAX_SEP);
-    return Math.abs(wrap(s.torso - aimAt))*D; };
+    return s.torso + wrap(clamp(F + clamp(wrap(s.apexDir - F), Math.min(0, SHARE*rel), Math.max(0, SHARE*rel)), s.h - MAX_SEP, s.h + MAX_SEP) - s.torso); };
+  const offAim = () => { const a = aimAt(); return a === null ? 0 : Math.abs(a - s.torso)*D; };
   for (const [aim, stays, traverse, opt = {}] of cases) {
     globalThis.s = newState(T);
     const step = hz === 'uneven' ? uneven() : () => 1/hz;
-    let wheel = 0, moved = 0, still = 0, lastWay = 0, held = null, prevRate = 0, pulled = null, pause = null;
-    const gaps = [];
+    let wheel = 0, moved = 0, still = 0, lastWay = 0, held = null, prevRate = 0, pulled = null, pause = 0, smooth = 0;
+    const gaps = [], launch = launcher();
     for (let t = 0; t < (opt.long || 7) && s.y < T.len - 5;) {
       const DT = step();
       let want = aim(t, wheel, DT); want = want === null ? wheel : s.h + wrap(want - s.h);
@@ -403,8 +412,20 @@ for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS))
       if (opt.nudge && opt.at !== null && pulled === null && Math.sign(s.h - h0) === -lastWay) pulled = t;   // the pull-back
       if (Math.abs(s.h - h0) > 1e-9) lastWay = Math.sign(s.h - h0);
       still = Math.abs(s.h - h0) < 1e-9 ? still + DT : 0;
-      const signed = (s.torso - t0)/DT*D, rate = Math.abs(signed), off = offAim();
+      const signed = (s.torso - t0)/DT*D, rate = Math.abs(signed), off = offAim(), skis = (s.h - h0)/DT*D;
+      smooth += (skis - smooth)*(1 - Math.exp(-DT/0.08));   // the skis' turn of the last moment (PLAN: smoothed over 0.08 s)
       if (opt.wobble && t >= 5) gaps.push(off);
+      if (t > 2) {
+        launch.step(t, signed, skis);
+        // its own turning (not carried) against the skis' turn of the last moment
+        if (rate > Math.abs(skis) + 3 && signed*smooth < 0) againstS = Math.max(againstS, rate);
+        // after the pull-back, for 2 s: the longest it is more than 2° from its aim without turning toward it at 6°/s or
+        // more (a pause that lasts to the end of those 2 s counts)
+        if (pulled !== null && t - pulled <= 2 + 1e-9) {
+          const a = aimAt(), going = a === null || off <= 2 || (s.torso - t0)*Math.sign(a - t0)/DT*D >= 6;
+          pause = going ? 0 : pause + DT; stall = Math.max(stall, pause);
+        }
+      }
       if (t > 2 && still > 0) {
         moved += Math.abs(s.torso - t0)*D; fastest = Math.max(fastest, rate);
         ease = Math.max(ease, (rate - (signed*prevRate > 0 ? Math.abs(prevRate) : 0))/DT);   // speeding up (from rest, or turning the other way) with the skis still
@@ -412,24 +433,21 @@ for (const hz of [60, 120, 30, 'uneven']) for (const key of Object.keys(TRAILS))
         if (!opt.nudge && !opt.creep && !opt.wobble && (s.torso - t0)*lastWay < 0) back = Math.max(back, rate);   // back against the skis' last turn
         if (stays && held === null && (s.torso - t0)*lastWay < -1e-6) held = still - DT;   // how long it held before easing back
         if (opt.creep && held === null && t > opt.at && (s.torso - t0)*opt.way < -1e-6) held = t - DT - opt.at;   // held through the creep
-        // after the pull-back, a pause (under 3°/s, more than 2° from its aim) starting within 0.1 s, until it moves
-        // on again or the run ends (a stop at its aim isn't one; later pauses follow the aim)
-        if (pulled !== null && pause !== false) {
-          if (rate < 3 && off > 2) { if (pause === null) pause = t - pulled < 0.1 + 1e-9 ? DT : false; else pause += DT; }
-          else if (pause !== null) { if (off > 2) stall = Math.max(stall, pause); pause = false; } }
       }
       prevRate = signed;
     }
-    if (typeof pause === 'number') stall = Math.max(stall, pause);   // still paused, away from its aim, when the run ended
+    launchMax = Math.max(launchMax, launch.worst);
     if (gaps.length) { gaps.sort((a, b) => a - b); wobble = Math.max(wobble, gaps[Math.floor(gaps.length/2)]); }
     if (opt.creep && held !== null) creepHold = Math.min(creepHold, held);
-    if (stays) { travel = Math.max(travel, moved); if (held !== null) { holdMin = Math.min(holdMin, held); holdMax = Math.max(holdMax, held); } else if (opt.eases) never++; }
+    // turned past straight up the hill: it must ease back, all the way to MAX_SEP from the skis (where it aims then)
+    if (stays) { travel = Math.max(travel, moved); if (held !== null) { holdMin = Math.min(holdMin, held); holdMax = Math.max(holdMax, held); }
+      if (opt.eases && (held === null || Math.abs(wrap(s.h - s.torso))*D < MAX_SEP*D - 2)) never++; }
     if (traverse && still > 3 && s.apexDir !== null) gap = Math.max(gap, offAim());   // held still for 3 s or more: it has settled where it aims
   }
   const rate = TORSO_RATE*D + 0.5;
   row(travel <= LIMITS.stillTravel && settle <= LIMITS.settleRate && back <= LIMITS.backRate && fastest <= rate && gap <= LIMITS.settleGap &&
       holdMin >= LIMITS.hold[0] - 1e-9 && holdMax <= LIMITS.hold[1] && !never && ease <= LIMITS.ease && stall <= LIMITS.stall + 1e-9 && creepHold >= LIMITS.hold[0] - 1e-9 &&
-      wobble <= LIMITS.settleGap,
-    `${hz === 'uneven' ? 'uneven' : hz + ' Hz'} ${T.name.padEnd(5)} skis held still (after circles, past straight uphill, in a traverse, after an arrow key, after a pull-back, through a creep, with a wobbling hand): back against their last turn at most ${back.toFixed(1)}°/s (≤ ${LIMITS.backRate}); once still for ${LIMITS.settleAfter} s at most ${settle.toFixed(1)}°/s (≤ ${LIMITS.settleRate}); at most ${Math.round(fastest)}°/s at all (≤ ${Math.round(rate)}); speeds up at most ${Math.round(ease)}°/s² (≤ ${LIMITS.ease}); after a pull-back pauses at most ${stall.toFixed(2)} s (≤ ${LIMITS.stall}); through a creep of the skis holds at least ${creepHold === Infinity ? 'the whole run' : creepHold.toFixed(2) + ' s'} (≥ ${LIMITS.hold[0]}); turned past straight uphill at 45-150°/s, at most ${travel.toFixed(1)}° in all (≤ ${LIMITS.stillTravel}), holding ${holdMin.toFixed(2)}-${holdMax.toFixed(2)} s before it eases back (${LIMITS.hold.join('-')}), ${never} of them never easing back (0); a held traverse settles within ${gap.toFixed(1)}° of its aim, ${wobble.toFixed(1)}° (median) with a wobbling hand (≤ ${LIMITS.settleGap})`);
+      wobble <= LIMITS.settleGap && launchMax <= LIMITS.launch && againstS <= LIMITS.againstSmooth,
+    `${hz === 'uneven' ? 'uneven' : hz + ' Hz'} ${T.name.padEnd(5)} skis held still (after circles, past straight uphill, in a traverse, after an arrow key, after a pull-back, through a creep, with a wobbling hand): back against their last turn at most ${back.toFixed(1)}°/s (≤ ${LIMITS.backRate}); once still for ${LIMITS.settleAfter} s at most ${settle.toFixed(1)}°/s (≤ ${LIMITS.settleRate}); at most ${Math.round(fastest)}°/s at all (≤ ${Math.round(rate)}); speeds up at most ${Math.round(ease)}°/s² (≤ ${LIMITS.ease}), own turning beyond its ease ${launchMax.toFixed(1)}°/s (≤ ${LIMITS.launch}); against the skis' turn of the last moment at most ${againstS.toFixed(1)}°/s (≤ ${LIMITS.againstSmooth}); after a pull-back away from its aim, not turning toward it, at most ${stall.toFixed(2)} s (≤ ${LIMITS.stall}); through a creep of the skis holds at least ${creepHold === Infinity ? 'the whole run' : creepHold.toFixed(2) + ' s'} (≥ ${LIMITS.hold[0]}); turned past straight uphill at 45-150°/s, at most ${travel.toFixed(1)}° in all (≤ ${LIMITS.stillTravel}), holding ${holdMin.toFixed(2)}-${holdMax.toFixed(2)} s before it eases back (${LIMITS.hold.join('-')}), ${never} of them not easing back all the way (0); a held traverse settles within ${gap.toFixed(1)}° of its aim, ${wobble.toFixed(1)}° (median) with a wobbling hand (≤ ${LIMITS.settleGap})`);
 }
 process.exit(failed ? 1 : 0);

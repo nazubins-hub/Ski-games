@@ -38,6 +38,8 @@
 //   creep2:   ±60° every 10 s, dragged at 12°/s in 2° steps (a step every 0.17 s)
 //   creep3:   ±60° every 12 s, dragged at 10°/s in 2° steps (a step every 0.2 s)
 //   creep4:   ±60° every 12 s, dragged at 14°/s in 3° steps (a step every 0.21 s)
+//   shift:    the Shift key's 240°/s, held 0.35 s each way between 0 and 84° with 0.1 s gaps (deep, quick
+//             reversals): its torso, like the line's riders', may jerk at most twice, whatever the skis do
 //
 // The torso (the game's own picture of rotation, not a PSIA measurement) must turn less than the skis, for
 // every rider:
@@ -117,7 +119,7 @@ const nearest = (pts, p) => { let best = null, bd = Infinity; for (const q of pt
 function segDist(p, a, b) { const vx = b.x - a.x, vy = b.y - a.y, L = vx*vx + vy*vy, t = L ? clamp(((p.x - a.x)*vx + (p.y - a.y)*vy)/L, 0, 1) : 0; return Math.hypot(p.x - a.x - t*vx, p.y - a.y - t*vy); }
 const lineDist = (p, line) => { let m = Infinity; for (let i = 1; i < line.length; i++) m = Math.min(m, segDist(p, line[i - 1], line[i])); return m; };
 const newState = T => ({ T, x: 0, y: 0, v: T.target/3.6, h: 0, pitch: T.pitch[0][1], torso: 0, fallT: 0,
-  idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexFrom: null, apexAhead: null, apexAt: null, skisWas: null, torsoRate: 0, torsoOwn: 0, skisRate: 0, skisSlow: 0, skisWay: 0, skisOnR: 0, skisOnL: 0, bodyF: null });
+  idealPhase: 0, idealPrevH: 0, idealTravel: 0, idealWant: 0, ideal: null, apexDir: null, apexFrom: null, apexAhead: null, apexAt: null, skisWas: null, torsoRate: 0, torsoOwn: 0, skisRate: 0, skisSlow: 0, sepSoft: 0, skisWay: 0, skisOnR: 0, skisOnL: 0, bodyF: null });
 const ahead = (L, dirOnly) => {   // the line as last drawn (none before the first frame)
   const pts = s.ideal || [], p = pts.find(q => Math.hypot(q.x - s.x, q.y - s.y) >= L) || pts[pts.length - 1];
   return !p ? s.h : dirOnly ? p.h : Math.atan2(p.x - s.x, p.y - s.y); };
@@ -155,6 +157,7 @@ const RIDERS = {           // where the wheel aims, how fast it turns (°/s), ho
   creep2:   [t => (Math.floor(t/10) % 2 ? -60 : 60)*R, 12, 0, false, { px: 2, sweep: true }],
   creep3:   [t => (Math.floor(t/12) % 2 ? -60 : 60)*R, 10, 0, false, { px: 2, sweep: true }],
   creep4:   [t => (Math.floor(t/12) % 2 ? -60 : 60)*R, 14, 0, false, { px: 3, sweep: true }],
+  shift:    [t => (t % 0.9 < 0.45 ? 84 : 0)*R, 240, 0, false, { steady: true }],
 };
 
 function ride(T, [aim, wheelRate, late, follows, input = {}], step, maxT = 120) {
@@ -304,7 +307,7 @@ for (const hz of [60, 120, 'uneven']) {
       if (r.past > LIMITS.past) bad.push('torso past the skis or the fall line');
       if ((follows && r.swingShare < LIMITS.swingShare[0]) || r.swingShare > LIMITS.swingShare[1]) bad.push('torso swing');
       if (r.tMax > ROT_RATE + 1) bad.push('torso too fast');
-      if (r.jerks > r.skiJerks) bad.push('torso jerkier than the skis');
+      if (r.jerks > r.skiJerks || (rider[4] && rider[4].steady && r.jerks > LIMITS.followJerks)) bad.push('torso jerkier than the skis');
       if (r.launch > LIMITS.launch) bad.push('torso starts off with a jerk');
       if (who === 'straight' && r.straightMax > LIMITS.straightMax) bad.push('torso twisted on a straight run');
       if (r.againstMax > LIMITS.against || r.contraMax > LIMITS.within || (r.sweep && r.inputBack > LIMITS.inputBack)) bad.push('torso turns against the skis');

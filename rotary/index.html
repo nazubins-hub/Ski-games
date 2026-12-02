@@ -233,7 +233,7 @@ function newRun(){
   input.h = 0;
   s = { T, x:0, y:0, v:T.target/3.6, h:0, pitch:T.pitch[0][1], zone:1, hold:0,
         tRun:0, tIn:0, tSlow:0, tFast:0, sumV:0, sumV2:0, stops:0, stopped:false, warned:{},
-        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0, idealPhase:0, idealPrevH:0, idealTravel:0, idealWant:0, ideal:null, apexDir:null, apexFrom:null, apexAhead:null, apexAt:null, skisWas:null, torsoRate:0, torsoOwn:0, skisRate:0, skisSlow:0, skisWay:0, skisOnR:0, skisOnL:0, bodyF:null };
+        tracks:[], flash:null, offCool:0, fallT:0, spin:0, cause:'', spray:[], torso:0, idealPhase:0, idealPrevH:0, idealTravel:0, idealWant:0, ideal:null, apexDir:null, apexFrom:null, apexAhead:null, apexAt:null, skisWas:null, torsoRate:0, torsoOwn:0, skisRate:0, skisSlow:0, sepSoft:0, skisWay:0, skisOnR:0, skisOnL:0, bodyF:null };
   s.hold = holdAngle(s.v, s.pitch);
   const vMax = T.target*FALL_X;
   gauge.style.setProperty('--lo', (T.target-T.band)/vMax*100+'%');
@@ -406,6 +406,7 @@ const TORSO_ROUND = 8*Math.PI/180;   // plus up to half this near the fall line,
 const MAX_SEP = 55*Math.PI/180;      // most the skis turn from the torso before it has to come round too
 const SEP_SOFT = 15*Math.PI/180;     // while the skis turn it starts coming round this much before, so it isn't grabbed all at once
 const SOFT_RATE = 60*Math.PI/180;    // rad/s: ... all of SEP_SOFT once they turn this fast over the last quarter second, less when slower
+const SOFT_FADE = 0.8;               // s: ... and while they keep turning it fades no faster than this, so it holds through a quick reversal
 const TORSO_TAU = 0.1, TORSO_RATE = 120*Math.PI/180;   // s and rad/s: the torso settles smoothly, slower than the skis can turn (ROT_RATE)
 const TORSO_ACC = 3000*Math.PI/180;  // rad/s²: how fast its own turning slows down (carried by the skis, it can move faster)
 const TORSO_EASE = 400*Math.PI/180;  // rad/s²: how fast its own turning speeds up, from rest or from turning the other way
@@ -436,22 +437,25 @@ function stepBody(dt){
   if (s.fallT === 0){                                        // the next apex, or with no line just now, a little way with the skis
     aim = F + (s.apexDir === null ? TORSO_FOLLOW*rel : clamp(wrapPi(s.apexDir - F), Math.min(0, TORSO_SHARE*rel), Math.max(0, TORSO_SHARE*rel)));
   } else { const fall = 2*Math.PI*Math.round(s.torso/(2*Math.PI)); aim = unwrapNear(fall + TORSO_FOLLOW*(s.h - fall), s.torso); }   // a fall
-  // with the skis turning, it starts coming round before MAX_SEP: up to SEP_SOFT sooner, in step with how fast they
-  // have turned over the last quarter second (s.skisSlow), so a resting hand's wobble, alone or on a slow turn,
-  // barely moves it; with them held still, not at all
-  const sep = MAX_SEP - (moving ? SEP_SOFT*Math.min(1, Math.abs(s.skisSlow)/SOFT_RATE) : 0);
+  // with the skis turning, it starts coming round before MAX_SEP: up to SEP_SOFT sooner (s.sepSoft), in step with
+  // how fast they have turned over the last quarter second (s.skisSlow), so a resting hand's wobble, alone or on a
+  // slow turn, barely moves it; it fades over SOFT_FADE while they keep turning, so it holds through a quick
+  // reversal (where s.skisSlow passes through zero), and is gone at once when they stop
+  s.sepSoft = moving ? Math.max(SEP_SOFT*Math.min(1, Math.abs(s.skisSlow)/SOFT_RATE), (s.sepSoft || 0)*Math.exp(-dt/SOFT_FADE)) : 0;
+  const sep = MAX_SEP - s.sepSoft;
   const target = clamp(aim, s.h - sep, s.h + sep);         // aim is measured from F, so on the skis' own turn count
-  // its own turning speed: the way the skis have just been turning, at most TORSO_SETTLE more than they did and
+  // its speed limits: the way the skis have just been turning, at most TORSO_SETTLE more than they did and
   // never over TORSO_RATE; the other way, at most TORSO_SETTLE. So with the skis held still it only settles,
   // slowly, and never whips round on its own
-  const fast = Math.min(TORSO_RATE, TORSO_SETTLE + Math.abs(s.skisRate))*dt, slow = TORSO_SETTLE*dt;
+  const fast = Math.min(TORSO_RATE, TORSO_SETTLE + Math.abs(s.skisRate))*dt, slow = TORSO_SETTLE*dt, wasRate = s.torsoRate || 0;
   // its own turning speed (s.torsoOwn): what it turned last frame, less any speed the skis carried it at beyond what
-  // it could have reached itself; it speeds up at most TORSO_EASE from rest or from turning the other way
-  const own = s.torsoOwn == null ? (s.torsoRate || 0) : s.torsoOwn, e = TORSO_EASE*dt;
+  // it could have reached itself; it speeds up at most TORSO_EASE from that, from rest or from turning the other way
+  // (it slows down, below, from the speed it really turned at)
+  const own = s.torsoOwn == null ? wasRate : s.torsoOwn, e = TORSO_EASE*dt;
   const ownLo = (Math.min(own, 0) - e)*dt, ownHi = (Math.max(own, 0) + e)*dt;
   const lo = s.skisRate > 0 ? -slow : -fast, hi = s.skisRate < 0 ? slow : fast;
-  // eased toward the target, at most that, and slowing down at most TORSO_ACC
-  let to = s.torso + clamp(clamp((target - s.torso)*(1 - Math.exp(-dt/TORSO_TAU)), lo, hi), (own - TORSO_ACC*dt)*dt, (own + TORSO_ACC*dt)*dt);
+  // eased toward the target, at most that, and slowing down at most TORSO_ACC from the speed it turned last frame
+  let to = s.torso + clamp(clamp((target - s.torso)*(1 - Math.exp(-dt/TORSO_TAU)), lo, hi), (wasRate - TORSO_ACC*dt)*dt, (wasRate + TORSO_ACC*dt)*dt);
   if (s.fallT === 0 && Math.abs(rel) < Math.PI/2){            // skis pointing down the hill: between them and the fall line
     const r = Math.hypot(rel, TORSO_ROUND)/2;                 // rounds min(0, rel) and max(0, rel) off near 0
     const t = wrapPi(to - F);
@@ -464,7 +468,7 @@ function stepBody(dt){
   // even when the player's turns are out of step with the line's; a turn it was already making eases out,
   // halving each frame, instead of stopping dead
   if (way && step*way < 0)
-    step = own*step > 0 ? Math.sign(step)*Math.min(Math.abs(step), Math.abs(own)*dt/2) : 0;
+    step = wasRate*step > 0 ? Math.sign(step)*Math.min(Math.abs(step), Math.abs(wasRate)*dt/2) : 0;
   // its own turning speeds up gently (TORSO_EASE), from rest or from turning the other way: after a pause, or as a
   // new turn starts, it eases in rather than starting off at full speed. The skis can carry it further, as far as
   // they turned this frame (dh), but that speed isn't its own: next frame it goes on from its own (s.torsoOwn), so
